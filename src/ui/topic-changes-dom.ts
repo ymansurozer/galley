@@ -246,6 +246,26 @@ export function readBodyOptions(body: string) {
   return fence && options ? { line: fence.line, options } : undefined;
 }
 
+// Options with omitted or false flags render the same badges. Preserve their source edits
+// in the disclosure when the option controls themselves have no visible change to show.
+function sameOptionReading(
+  before: NonNullable<ReturnType<typeof readBodyOptions>>,
+  after: NonNullable<ReturnType<typeof readBodyOptions>>,
+) {
+  return (
+    before.options.length === after.options.length &&
+    before.options.every((old, i) => {
+      const now = after.options[i]!;
+      return (
+        old.label === now.label &&
+        (old.note || "") === (now.note || "") &&
+        !!old.ships === !!now.ships &&
+        !!old.recommended === !!now.recommended
+      );
+    })
+  );
+}
+
 type Block = { el: HTMLElement; key: string; words: Set<string> };
 function blocks(host: ParentNode, pairedOptionsLine?: number): Block[] {
   return [...host.children].map((child) => {
@@ -312,7 +332,8 @@ export function markBodyChanges(
   for (const [i, j] of exact) {
     const old = a[i]!;
     const now = b[j]!;
-    if (old.key !== "options" || keyFor(old.el) === keyFor(now.el)) noteSource(old, now);
+    if (old.key !== "options" || (previous && current && sameOptionReading(previous, current)))
+      noteSource(old, now);
   }
   const remove = (block: Block, next: Block | undefined) =>
     host.insertBefore(historicalBlock(block.el, previous), next?.el ?? null);

@@ -360,3 +360,25 @@ test("a changed link title and destination are both readable next to the live li
     "New plan",
   ]);
 });
+
+test("option source edits are readable when the displayed choices are identical", async () => {
+  const { host, md } = fixture();
+  const body = (options: string) => ["Choose one.", "", "```options", options, "```"].join("\n");
+  const a = '[{"label":"A"},{"label":"B"}]';
+  for (const b of [
+    '[{"label":"A","recommended":false},{"label":"B"}]',
+    '[{"label": "A"}, {"label": "B"}]',
+  ]) {
+    await renderTopicBody(host, body(b), md, undefined, body(a));
+    const excerpt = host.querySelector("details pre");
+    assert.ok(excerpt);
+    for (const [omit, expected] of [
+      ["ins", a],
+      ["del", b],
+    ] as const) {
+      const copy = excerpt.cloneNode(true) as HTMLElement;
+      copy.querySelectorAll(omit).forEach((node) => node.remove());
+      assert.equal(copy.textContent, ["```options", expected, "```"].join("\n"));
+    }
+  }
+});
