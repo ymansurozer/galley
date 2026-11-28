@@ -618,3 +618,88 @@ button.topic-point:hover {
 .topic-option-tag.requested {
   color: var(--orange-ink);
 }
+
+/* Sent text stays in the reading column. Strike-through and underline carry the inline
+   change independently of the palette, and whole blocks have their own labels. */
+.topic-sent-changes {
+  color: var(--orange-ink);
+}
+
+.topic-page [data-topic-history] {
+  user-select: none;
+  cursor: default;
+}
+
+.topic-title > del[data-topic-history],
+.topic-body del[data-topic-history] {
+  background: var(--red-wash);
+  text-decoration: line-through;
+  white-space: pre-wrap;
+}
+
+.topic-title > ins,
+.topic-body ins:not(.topic-threads *) {
+  background: var(--green-wash);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+  white-space: pre-wrap;
+}
+
+.topic-page del[data-topic-history] + ins {
+  margin-inline-start: 0.25em;
+}
+
+.topic-change-label {
+  display: block;
+  color: var(--red-ink);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.topic-change-label.added {
+  color: var(--green-ink);
+}
+
+.topic-removed-block,
+.topic-option-previous {
+  min-width: 0;
+  margin-block: 0 10px;
+  padding: 4px 10px;
+  border-inline-start: 2px solid var(--red);
+  background: var(--red-wash);
+  overflow-wrap: anywhere;
+}
+
+.topic-removed-block > :last-child {
+  margin-block: 0;
+}
+
+.topic-removed-block pre {
+  overflow-x: auto;
+}
+
+.topic-option-history,
+.topic-option-previous {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 10px;
+}
+
+.topic-option-history .topic-option-note,
+.topic-option-previous .topic-option-note {
+  padding-left: 0;
+}
+
+.topic-link-change {
+  display: block;
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.topic-source-changes {
+  margin-block: 10px;
+  color: var(--ink-3);
+  font-size: var(--text-sm);
+}

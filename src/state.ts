@@ -18,6 +18,7 @@ import {
   changeBlocks,
 } from "./git.js";
 import type {
+  AwaitEvent,
   ChangeState,
   Cover,
   Decision,
@@ -2184,12 +2185,38 @@ export async function writeFileAtomic(file: string, data: string | Uint8Array) {
   await fs.rename(tmp, file);
 }
 
-export async function persistReview(state: ReviewState) {
+// The private commit marker shares the agent queue's atomic write. Reads of a staged
+// review can promote its Send only if that write committed, even after a crash.
+export const REVIEW_QUEUE_FILE = "undelivered-reviews.queue";
+
+// Startup and Send recovery agree on what counts as a valid queue. Only an absent
+// file is equivalent to a desk whose queue has never been written.
+export async function readReviewQueue(file: string) {
+  type Queue = { reviews: Extract<AwaitEvent, { kind: "review" }>[]; lastSendId?: unknown };
+  const raw = await fs.readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return;
+    throw error;
+  });
+  if (raw === undefined) return;
+  const queue = JSON.parse(raw) as Queue | null;
+  if (
+    !Array.isArray(queue?.reviews) ||
+    queue.reviews.some(
+      (ev) => !ev || ev.kind !== "review" || !ev.result || typeof ev.result !== "object",
+    )
+  )
+    throw new Error("invalid undelivered reviews");
+  return queue;
+}
+
+type PendingSend = Pick<ReviewState, "sentTopics"> & { id: string; round: number };
+
+export async function persistReview(state: ReviewState, pendingSend?: PendingSend) {
   const dir = await reviewDir(state.root, state.session);
   state.updatedAt = nowIso();
   const file = path.join(dir, state.persistFile ?? reviewFileName(state));
   state.persistFile = path.basename(file);
-  await writeFileAtomic(file, JSON.stringify(state, null, 2) + "\n");
+  await writeFileAtomic(file, JSON.stringify({ ...state, pendingSend }, null, 2) + "\n");
   return file;
 }
 
@@ -2201,8 +2228,20 @@ export async function loadLatestReview(root: string, session: string) {
     .sort()
     .reverse()) {
     const full = path.join(dir, name);
-    const state = JSON.parse(await fs.readFile(full, "utf8")) as ReviewState;
+    const { pendingSend, ...state } = JSON.parse(await fs.readFile(full, "utf8")) as ReviewState & {
+      pendingSend?: PendingSend;
+    };
     if (state.root !== root) continue;
+    if (pendingSend) {
+      // Propagate indeterminate reads before startup can overwrite the staged transaction.
+      const queue = await readReviewQueue(path.join(dir, REVIEW_QUEUE_FILE));
+      if (queue?.lastSendId !== undefined && typeof queue.lastSendId !== "string")
+        throw new Error("invalid Send marker");
+      if (queue?.lastSendId === pendingSend.id) {
+        state.round = pendingSend.round;
+        state.sentTopics = pendingSend.sentTopics;
+      }
+    }
     state.persistFile = name;
     state.comments ??= [];
     state.changes ??= [];
@@ -2811,6 +2850,7 @@ export async function mergeReviewState(
     // On the guide, not the diff: a re-diff never moves them. A new guide does (carryTopicThreads).
     topicThreads: saved.topicThreads ?? base.topicThreads,
     round: saved.round,
+    sentTopics: saved.sentTopics,
     persistFile: saved.persistFile,
   } satisfies ReviewState;
   signOffCoveredFiles(merged);

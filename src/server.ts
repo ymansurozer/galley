@@ -45,12 +45,14 @@ import {
   questionPayload,
   readFileContents,
   readGlobalSettings,
+  readReviewQueue,
   replyToAnnotation,
   resolveMovedFrom,
   resolveGuide,
   reviewDir,
   reviewerFields,
   roundOf,
+  REVIEW_QUEUE_FILE,
   stampTopics,
   topicWarnings,
   syncGitState,
@@ -490,31 +492,24 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
   type ReviewEvent = Extract<AwaitEvent, { kind: "review" }>;
   // Separate from ReviewState: a result belongs to the agent, never to the polling tabs.
   // The non-.json suffix also keeps loadLatestReview from treating this as a saved review.
-  const pendingFile = path.join(
-    await reviewDir(state.root, state.session),
-    "undelivered-reviews.queue",
-  );
+  const pendingFile = path.join(await reviewDir(state.root, state.session), REVIEW_QUEUE_FILE);
   let undelivered: ReviewEvent[] = [];
+  let lastSendId: string | undefined;
   try {
-    const saved = JSON.parse(await fs.readFile(pendingFile, "utf8"));
-    if (
-      !Array.isArray(saved.reviews) ||
-      saved.reviews.some(
-        (ev: ReviewEvent) =>
-          !ev || ev.kind !== "review" || !ev.result || typeof ev.result !== "object",
-      )
-    )
-      throw new Error("invalid undelivered reviews");
-    undelivered = saved.reviews;
+    const saved = await readReviewQueue(pendingFile);
+    if (saved) {
+      undelivered = saved.reviews;
+      // A finalized review needs only the events. A damaged optional marker cannot erase them.
+      if (typeof saved.lastSendId === "string") lastSendId = saved.lastSendId;
+    }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-      console.error(
-        `Galley: could not read undelivered reviews: ${String(error).replace(/[\r\n]+/g, " ")}`,
-      );
+    console.error(
+      `Galley: could not read undelivered reviews: ${String(error).replace(/[\r\n]+/g, " ")}`,
+    );
   }
   const eventQueue: AwaitEvent[] = [...undelivered];
-  const writeUndelivered = (reviews: ReviewEvent[]) =>
-    writeFileAtomic(pendingFile, JSON.stringify({ reviews }) + "\n");
+  const writeUndelivered = (reviews: ReviewEvent[], sendId = lastSendId) =>
+    writeFileAtomic(pendingFile, JSON.stringify({ reviews, lastSendId: sendId }) + "\n");
   // Hand over first, then retire the durable copy. A crash in between may replay a review,
   // but cannot silently lose it. Share the Send serializer so retirements cannot undo appends.
   const delivered = (ev: AwaitEvent) => {
@@ -761,6 +756,7 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
           annotations: state.annotations,
           topicThreads: state.topicThreads,
           topicRevision: state.topicRevision,
+          sentTopicsRound: state.sentTopics?.round,
           project: state.project,
           branch: state.branch,
           round: state.round,
@@ -971,22 +967,26 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
           await pruneScreenshots(sessionDir);
           const resultJson = path.join(sessionDir, `${state.id}-result.json`);
           const payload = buildReviewResult(state, { resultJson, sessionDir }, overallNote);
-          // The Send ends the round: what the reviewer settles from here is settled in the next.
-          // A Send that fails before its review is queued for the agent ended nothing, so the
-          // round goes back, on disk too, and a retry sends the same round.
-          const round = state.round;
-          state.round = roundOf(state) + 1;
+          const round = roundOf(state);
+          const topics = (state.guide?.stages ?? [])
+            .flatMap((stage) => stage.groups)
+            .flatMap((group) => group.topics)
+            .map(({ id, title, body }) => [id, { title, body }] as const);
+          const send = {
+            id: crypto.randomUUID(),
+            round: round + 1,
+            sentTopics: topics.length ? { round, topics: Object.fromEntries(topics) } : undefined,
+          };
           const event: ReviewEvent = { kind: "review", result: payload };
           const pending = [...undelivered, event];
-          try {
-            await persistReview(state);
-            await fs.writeFile(resultJson, JSON.stringify(payload, null, 2) + "\n", "utf8");
-            await writeUndelivered(pending);
-          } catch (error) {
-            state.round = round;
-            await persistReview(state).catch(() => {});
-            throw error;
-          }
+          // Stage the next round and snapshot in the saved review. The queue write commits
+          // both, so a failed Send needs no rollback write and cannot publish either to tabs.
+          await persistReview(state, send);
+          await fs.writeFile(resultJson, JSON.stringify(payload, null, 2) + "\n", "utf8");
+          await writeUndelivered(pending, send.id);
+          lastSendId = send.id;
+          state.round = send.round;
+          state.sentTopics = send.sentTopics;
           undelivered = pending;
           // The review goes to the agent once the tab's answer is over, written or not: a tab
           // that closed, dropped or gave up before it never sees "finish", only "close", and
@@ -1605,6 +1605,7 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
           state.reviewedFileHashes = {};
           state.signedOffBlocks = {};
           state.settledTopics = {};
+          state.sentTopics = undefined;
           state.stagedFiles = [];
           state.stagedChangeKeys = [];
           state.decisionFiles = [];

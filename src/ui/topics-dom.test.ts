@@ -317,3 +317,79 @@ test("a topic whose diagram cannot be drawn is still settled, and its redraw kee
     "flowchart LR\nA --> --> B\n",
   );
 });
+
+test("a settled topic can still show inline title and body changes from the sent round", () => {
+  const page = host();
+  const renderer = new MarkdownIt({ html: false }).use(sourceLine);
+  const purify = createDOMPurify(page.ownerDocument.defaultView as never);
+  const md = (s: string) => purify.sanitize(`<div>${renderer.render(s)}</div>`);
+  const place = topicPlaces(STAGES)[0]!;
+  const previous = {
+    round: 1,
+    title: "Retry once",
+    body: "Keep the draft. Retry once when the desk reconnects.\n\nClosing the tab ends recovery.",
+  };
+  place.topic = {
+    ...place.topic,
+    title: "Retry twice",
+    body: "Keep the draft. Retry twice when the desk reconnects.\n\nOffer Retry.\n\nClosing the tab ends recovery.",
+  };
+  renderTopicPage(page, place, md, { settled: true, previous });
+  assert.equal(
+    page.querySelector(".topic-sent-changes")?.textContent,
+    "Topic text changed since round 1",
+  );
+  assert.equal(page.querySelector("h1 del")?.textContent, "once");
+  assert.equal(page.querySelector("h1 ins")?.textContent, "twice");
+  assert.equal(page.querySelector(".topic-body del")?.textContent, "once");
+  assert.equal(page.querySelector(".topic-body ins")?.textContent, "twice");
+  assert.equal(page.querySelector(".topic-body p[data-topic-added]")?.textContent, "Offer Retry.");
+  assert.match(
+    page.querySelector('.topic-body p[data-line="5"]')?.textContent ?? "",
+    /^Closing the tab ends recovery\.$/,
+  );
+  assert.equal(page.textContent?.match(/Closing the tab/g)?.length, 1);
+});
+
+test("code-only changes, exact returns to sent wording and topics without a baseline use ordinary text", () => {
+  const place = topicPlaces(STAGES)[0]!;
+  const page = host();
+  for (const stand of [
+    { settled: false },
+    { settled: false, previous: { ...place.topic, round: 2 }, changed: "code" as const },
+    { settled: false, previous: { ...place.topic, round: 2 }, changed: "text" as const },
+  ]) {
+    renderTopicPage(page, place, (s) => `<p>${s}</p>`, stand);
+    assert.equal(page.querySelector(".topic-title")?.textContent, place.topic.title);
+    assert.equal(page.querySelector(".topic-sent-changes, ins, del, [data-topic-history]"), null);
+    if (stand.changed === "code")
+      assert.equal(page.querySelector(".topic-changed")?.textContent, "Covered code changed");
+  }
+});
+
+test("both readings retain authored punctuation and spacing across inline runs", () => {
+  const place = topicPlaces(STAGES)[0]!;
+  const before = "Café:\t retry “once.”\nNext.";
+  const after = "Café:  retry “twice!”\nNext.";
+  const page = host();
+  renderTopicPage(page, { ...place, topic: { ...place.topic, title: after } }, (s) => s, {
+    settled: false,
+    previous: { title: before, body: place.topic.body, round: 1 },
+  });
+  const title = page.querySelector(".topic-title")!;
+  const reading = (omit: string) =>
+    [...title.childNodes]
+      .filter((node) => node.nodeName !== omit)
+      .map((node) => node.textContent)
+      .join("");
+  assert.equal(reading("INS"), before);
+  assert.equal(reading("DEL"), after);
+  assert.deepEqual(
+    [...title.querySelectorAll("del")].map((el) => el.textContent),
+    ["\t", "once."],
+  );
+  assert.deepEqual(
+    [...title.querySelectorAll("ins")].map((el) => el.textContent),
+    [" ", "twice!"],
+  );
+});
