@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import os from "node:os";
@@ -4956,4 +4956,48 @@ test("changing only topic options resets its sign-off, while topics without opti
     assert.equal(topicSettled(after, "span"), false);
     assert.equal(after.topics!.span!.changed, "text");
   });
+});
+
+test("restart preserves a staged Send while its queue cannot establish whether it committed", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "galley-send-recovery-"));
+  const oldHome = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    const s = state({ root: home });
+    const sentTopics = { round: 1, topics: { call: { title: "Call", body: "Sent wording." } } };
+    const review = await persistReview(s, { id: "send", round: 2, sentTopics });
+    const queue = path.join(path.dirname(review), "undelivered-reviews.queue");
+    assert.equal(
+      (await loadLatestReview(home, s.session))?.round,
+      undefined,
+      "interrupted first Send",
+    );
+    await fs.writeFile(queue, JSON.stringify({ reviews: [] }));
+    assert.equal((await loadLatestReview(home, s.session))?.round, undefined, "legacy queue");
+    const committed = JSON.stringify({ reviews: [], lastSendId: "send" });
+    await fs.writeFile(queue, committed);
+    const raw = await fs.readFile(review, "utf8");
+    const read = fs.readFile;
+    const fault = mock.method(fs, "readFile", async (...args: Parameters<typeof read>) => {
+      if (args[0] === queue) throw Object.assign(new Error("queue read failed"), { code: "EIO" });
+      return read(...args);
+    });
+    try {
+      await assert.rejects(loadLatestReview(home, s.session), /queue read failed/);
+    } finally {
+      fault.mock.restore();
+    }
+    for (const malformed of ["{", '{"reviews":[],"lastSendId":47}', '{"lastSendId":"send"}']) {
+      await fs.writeFile(queue, malformed);
+      await assert.rejects(loadLatestReview(home, s.session));
+    }
+    assert.equal(await fs.readFile(review, "utf8"), raw);
+    await fs.writeFile(queue, committed);
+    const restarted = await loadLatestReview(home, s.session);
+    assert.equal(restarted?.round, 2);
+    assert.deepEqual(restarted?.sentTopics, sentTopics);
+  } finally {
+    process.env.HOME = oldHome;
+    await fs.rm(home, { recursive: true, force: true });
+  }
 });

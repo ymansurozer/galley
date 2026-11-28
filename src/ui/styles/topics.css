@@ -690,3 +690,16 @@ button.topic-point:hover {
 .topic-option-previous .topic-option-note {
   padding-left: 0;
 }
+
+.topic-link-change {
+  display: block;
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.topic-source-changes {
+  margin-block: 10px;
+  color: var(--ink-3);
+  font-size: var(--text-sm);
+}

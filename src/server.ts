@@ -45,6 +45,7 @@ import {
   questionPayload,
   readFileContents,
   readGlobalSettings,
+  readReviewQueue,
   replyToAnnotation,
   resolveMovedFrom,
   resolveGuide,
@@ -495,22 +496,15 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
   let undelivered: ReviewEvent[] = [];
   let lastSendId: string | undefined;
   try {
-    const saved = JSON.parse(await fs.readFile(pendingFile, "utf8"));
-    if (
-      !Array.isArray(saved.reviews) ||
-      saved.reviews.some(
-        (ev: ReviewEvent) =>
-          !ev || ev.kind !== "review" || !ev.result || typeof ev.result !== "object",
-      )
-    )
-      throw new Error("invalid undelivered reviews");
-    undelivered = saved.reviews;
-    if (typeof saved.lastSendId === "string") lastSendId = saved.lastSendId;
+    const saved = await readReviewQueue(pendingFile);
+    if (saved) {
+      undelivered = saved.reviews;
+      lastSendId = saved.lastSendId;
+    }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-      console.error(
-        `Galley: could not read undelivered reviews: ${String(error).replace(/[\r\n]+/g, " ")}`,
-      );
+    console.error(
+      `Galley: could not read undelivered reviews: ${String(error).replace(/[\r\n]+/g, " ")}`,
+    );
   }
   const eventQueue: AwaitEvent[] = [...undelivered];
   const writeUndelivered = (reviews: ReviewEvent[], sendId = lastSendId) =>

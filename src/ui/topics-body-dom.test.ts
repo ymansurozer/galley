@@ -226,3 +226,92 @@ test("an oversized prose edit falls back to labelled whole blocks", async () => 
   );
   assert.equal(host.querySelector("ins, del"), null);
 });
+
+test("word edits across emphasis boundaries keep one copy of common text and preserve both readings", async () => {
+  for (const [before, after, expectedEmphasis] of [
+    [
+      "Before continuing, retry once and [keep the draft](/draft).",
+      "Before continuing, retry **twice** and [keep the draft](/draft).",
+      "twice",
+    ],
+    ["**Once** and _wait_.", "Twice and _wait_.", undefined],
+    ["Retry **once and pause**.", "Retry _twice_ and **pause**.", "pause"],
+  ] as const) {
+    const { host, md } = fixture();
+    await renderTopicBody(host, after, md, undefined, before);
+    const p = host.querySelector("p[data-line='1']")!;
+    const reading = (root: Element, omit: string) => {
+      const copy = root.cloneNode(true) as HTMLElement;
+      copy.querySelectorAll(omit).forEach((el) => el.remove());
+      return copy.textContent ?? "";
+    };
+    const original = host.ownerDocument.createElement("div");
+    original.innerHTML = md(before);
+    const current = host.ownerDocument.createElement("div");
+    current.innerHTML = md(after);
+    assert.equal(reading(p, "ins"), original.querySelector("p")?.textContent);
+    assert.equal(reading(p, "del"), current.querySelector("p")?.textContent);
+    assert.equal(host.querySelector(".topic-removed-block"), null);
+    assert.equal(reading(p, "del").includes("once"), false);
+    if (expectedEmphasis)
+      assert.equal(reading(p.querySelector("strong")!, "del"), expectedEmphasis);
+    if (after.includes("/draft")) {
+      assert.equal(host.querySelectorAll('a[href="/draft"]').length, 1);
+      assert.equal(host.querySelector("strong ins")?.textContent, "twice");
+      assert.equal(host.querySelector("del")?.textContent, "once");
+    }
+  }
+});
+
+test("edited direct and reference link destinations are readable without duplicating prose", async () => {
+  const { host, md } = fixture();
+  const before = "See [the policy](/v1) and [the plan][plan].\n\n[plan]: /prior";
+  const after = "See [the policy](/v2) and [the plan][plan].\n\n[plan]: /next";
+  await renderTopicBody(host, after, md, undefined, before);
+  assert.equal(host.querySelectorAll("p").length, 1);
+  assert.deepEqual(
+    [...host.querySelectorAll("a")].map((a) => a.getAttribute("href")),
+    ["/v2", "/next"],
+  );
+  assert.deepEqual(
+    [...host.querySelectorAll("del")].map((el) => el.textContent),
+    ["/v1", "/prior"],
+  );
+  assert.deepEqual(
+    [...host.querySelectorAll("ins")].map((el) => el.textContent),
+    ["/v2", "/next"],
+  );
+  assert.equal(host.querySelector("a del, [data-topic-history] a"), null);
+});
+
+test("identically rendered Markdown exposes its source-only changes", async () => {
+  const { host, md } = fixture();
+  await renderTopicBody(host, "Ship __fast__ today.", md, undefined, "Ship **fast** today.");
+  assert.equal(host.querySelector("p strong")?.textContent, "fast");
+  assert.equal(host.querySelectorAll("p").length, 1);
+  assert.equal(host.querySelector("details summary")?.textContent, "Markdown source changes");
+  const source = host.querySelector("details pre")!;
+  const reading = (omit: string) => {
+    const copy = source.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll(omit).forEach((el) => el.remove());
+    return copy.textContent;
+  };
+  assert.equal(reading("ins"), "Ship **fast** today.");
+  assert.equal(reading("del"), "Ship __fast__ today.");
+});
+
+test("a syntax-only edit gets its own source excerpt beside a separate visible edit", async () => {
+  const { host, md } = fixture();
+  await renderTopicBody(
+    host,
+    "Ship __fast__ today.\n\nRetry twice.",
+    md,
+    undefined,
+    "Ship **fast** today.\n\nRetry once.",
+  );
+  assert.equal(host.querySelector("p del")?.textContent, "once");
+  const source = host.querySelector("details pre")!;
+  assert.match(source.textContent ?? "", /fast/);
+  assert.doesNotMatch(source.textContent ?? "", /Retry/);
+  assert.equal(host.querySelectorAll("details pre").length, 1);
+});

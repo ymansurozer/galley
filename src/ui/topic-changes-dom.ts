@@ -75,44 +75,138 @@ function keyFor(el: Element) {
   return el.outerHTML.replace(/<[^>]+>/g, (tag) => tag.replace(/ data-line="\d+"/g, ""));
 }
 
-// Change text in place when inline structure is shared, retaining unchanged links and references.
-// Altered interactive/structured nodes use block comparison so history never lives inside a link.
-function textPairs(a: Node, b: Node, pairs: Array<[string, Text]>): boolean {
-  if (a.nodeType === 3 && b.nodeType === 3) {
-    if (a.nodeValue !== b.nodeValue) pairs.push([a.nodeValue ?? "", b as Text]);
+// Align prose across formatting nodes. Links and hard breaks delimit runs so deleted
+// wording can never become part of a current link's label or click target.
+function proseParts(el: Element) {
+  const parts: { nodes: Text[]; boundary?: Element }[] = [];
+  let nodes: Text[] = [];
+  function walk(parent: Element): boolean {
+    for (const child of parent.childNodes) {
+      if (child.nodeType === 3) {
+        nodes.push(child as Text);
+      } else if (child.nodeType === 1) {
+        const inline = child as Element;
+        if (inline.matches("a, br")) {
+          parts.push({ nodes, boundary: inline });
+          nodes = [];
+        } else if (!INLINE.test(inline.tagName) || !walk(inline)) return false;
+      } else return false;
+    }
     return true;
   }
-  if (a.nodeType !== 1 || b.nodeType !== 1) return false;
-  const old = a as Element;
-  const current = b as Element;
-  if (old.outerHTML === current.outerHTML) return true;
+  if (!walk(el)) return;
+  parts.push({ nodes });
+  return parts;
+}
+
+function sameBoundary(old?: Element, now?: Element) {
+  if (!old || !now) return old === now;
+  if (old.tagName !== "A" || now.tagName !== "A") return old.outerHTML === now.outerHTML;
+  const attrs = (el: Element) => el.getAttributeNames().filter((name) => name !== "href");
+  const names = attrs(old);
   return (
-    old.tagName === current.tagName &&
-    INLINE.test(old.tagName) &&
-    old.attributes.length === 0 &&
-    current.attributes.length === 0 &&
-    childrenPair(a, b, pairs)
+    old.innerHTML === now.innerHTML &&
+    names.length === attrs(now).length &&
+    names.every((name) => old.getAttribute(name) === now.getAttribute(name))
   );
 }
 
-function childrenPair(a: Node, b: Node, pairs: Array<[string, Text]>): boolean {
-  return (
-    a.childNodes.length === b.childNodes.length &&
-    [...a.childNodes].every((node, i) => textPairs(node, b.childNodes[i]!, pairs))
-  );
+function projectChanges(
+  block: Element,
+  part: NonNullable<ReturnType<typeof proseParts>>[number],
+  diff: DocumentFragment,
+) {
+  const doc = block.ownerDocument;
+  const { nodes, boundary } = part;
+  if (!nodes.length) {
+    if (boundary) boundary.before(diff);
+    else block.append(diff);
+    return;
+  }
+  const fragments = nodes.map(() => doc.createDocumentFragment());
+  let index = 0;
+  let pos = 0;
+  for (const node of Array.from(diff.childNodes)) {
+    if (node.nodeName === "DEL") {
+      if (pos === nodes[index]!.length && index + 1 < nodes.length) {
+        index++;
+        pos = 0;
+      }
+      fragments[index]!.append(node);
+      continue;
+    }
+    const value = node.textContent ?? "";
+    for (let at = 0; at < value.length; ) {
+      const size = Math.min(nodes[index]!.length - pos, value.length - at);
+      if (!size) {
+        index++;
+        pos = 0;
+        continue;
+      }
+      const text = value.slice(at, at + size);
+      fragments[index]!.append(node.nodeName === "INS" ? run(doc, "ins", text) : text);
+      at += size;
+      pos += size;
+    }
+  }
+  nodes.forEach((node, i) => node.replaceWith(fragments[i]!));
+}
+
+function markDestination(link: Element, before: string, after: string) {
+  const doc = link.ownerDocument;
+  const change = markHistorical(doc.createElement("span"));
+  change.className = "topic-link-change";
+  change.append("Link destination ", run(doc, "del", before), " ", run(doc, "ins", after));
+  link.after(change);
 }
 
 function markProse(before: Element, after: Element, budget: { left: number }) {
-  if (before.tagName !== after.tagName || !PROSE.test(after.tagName)) return false;
-  if (before.outerHTML.length + after.outerHTML.length > INLINE_CHARS) return false;
-  const pairs: Array<[string, Text]> = [];
-  if (!childrenPair(before, after, pairs) || !pairs.length) return false;
-  const changes = pairs.map(([old, node]) =>
-    wordChanges(after.ownerDocument, old, node.data, budget),
-  );
-  if (changes.some((change) => !change)) return false;
-  pairs.forEach(([, node], i) => node.replaceWith(changes[i]!));
-  return true;
+  if (before.tagName !== after.tagName || !PROSE.test(after.tagName)) return;
+  if (before.outerHTML.length + after.outerHTML.length > INLINE_CHARS) return;
+  const old = proseParts(before);
+  const current = proseParts(after);
+  if (!old || !current || old.length !== current.length) return;
+  const apply: Array<() => void> = [];
+  for (const [i, part] of current.entries()) {
+    const previous = old[i]!;
+    if (!sameBoundary(previous.boundary, part.boundary)) return;
+    const oldText = previous.nodes.map((node) => node.data).join("");
+    const newText = part.nodes.map((node) => node.data).join("");
+    if (oldText !== newText) {
+      const diff = wordChanges(after.ownerDocument, oldText, newText, budget);
+      if (!diff) return;
+      apply.push(() => projectChanges(after, part, diff));
+    }
+    const oldHref = previous.boundary?.getAttribute("href");
+    const href = part.boundary?.getAttribute("href");
+    if (oldHref !== href)
+      apply.push(() => markDestination(part.boundary!, oldHref ?? "", href ?? ""));
+  }
+  for (const mark of apply) mark();
+  return apply.length ? "marked" : "source";
+}
+
+// A compact disclosure makes source syntax inspectable when the reading itself shows
+// no text changes. The diff is bounded, and all source goes through text nodes.
+function showSource(
+  host: HTMLElement,
+  changes: ReadonlyArray<readonly [string, string]>,
+  budget: { left: number },
+) {
+  const doc = host.ownerDocument;
+  const details = doc.createElement("details");
+  details.className = "topic-source-changes";
+  const summary = doc.createElement("summary");
+  summary.textContent = "Markdown source changes";
+  details.append(summary);
+  for (const [before, after] of changes) {
+    const source = doc.createElement("pre");
+    const diff = wordChanges(doc, before, after, budget);
+    if (diff) source.append(diff);
+    else source.append(run(doc, "del", before), "\n", run(doc, "ins", after));
+    details.append(source);
+  }
+  host.append(details);
 }
 
 function historicalBlock(el: Element, options: ReturnType<typeof readBodyOptions>) {
@@ -161,6 +255,22 @@ function blocks(host: ParentNode, pairedOptionsLine?: number): Block[] {
   });
 }
 
+// Source stamps survive sanitisation. Slices between stamps keep invisible syntax
+// beside the block it affects, even when other parts of the topic changed visibly.
+function blockSources(body: string, blocks: Block[]) {
+  const lines = body.split("\n");
+  const sources = new Map<Block, string>();
+  let end = lines.length;
+  for (const block of [...blocks].reverse()) {
+    const start = Number(block.el.dataset.line) - 1;
+    if (start >= 0 && start < end) {
+      sources.set(block, lines.slice(start, end).join("\n").trim());
+      end = start;
+    }
+  }
+  return sources;
+}
+
 // Compare two whole sanitized Markdown documents, then decorate only the live nodes. In
 // particular, footnotes and reference links still resolve across their original fences.
 export function markBodyChanges(
@@ -177,6 +287,24 @@ export function markBodyChanges(
   const b = blocks(host, current?.line);
   const exact = orderedMatches(a, b, (a, b) => Number(a.key === b.key), BLOCK_WORK);
   const budget = { left: INLINE_BUDGET };
+  const sourceA = blockSources(before, a);
+  const sourceB = blockSources(after, b);
+  const sourceChanges: Array<[string, string]> = [];
+  const noteSource = (old: Block, now: Block) => {
+    const prior = sourceA.get(old);
+    const current = sourceB.get(now);
+    if (prior !== undefined && current !== undefined && prior !== current)
+      sourceChanges.push([prior, current]);
+  };
+  const sameReading =
+    exact.length === a.length &&
+    a.length === b.length &&
+    exact.every(([i, j]) => keyFor(a[i]!.el) === keyFor(b[j]!.el));
+  for (const [i, j] of exact) {
+    const old = a[i]!;
+    const now = b[j]!;
+    if (old.key !== "options" || keyFor(old.el) === keyFor(now.el)) noteSource(old, now);
+  }
   const remove = (block: Block, next: Block | undefined) =>
     host.insertBefore(historicalBlock(block.el, previous), next?.el ?? null);
   const add = ({ el }: Block) => {
@@ -204,9 +332,15 @@ export function markBodyChanges(
       for (const block of now.slice(na, endN)) add(block);
     });
     for (const [i, j] of aligned) {
-      if (markProse(old[i]!.el, now[j]!.el, budget)) continue;
+      const prose = markProse(old[i]!.el, now[j]!.el, budget);
+      if (prose) {
+        if (prose === "source") noteSource(old[i]!, now[j]!);
+        continue;
+      }
       remove(old[i]!, now[j]);
       add(now[j]!);
     }
   });
+  if (sameReading && !sourceChanges.length) sourceChanges.push([before, after]);
+  if (sourceChanges.length) showSource(host, sourceChanges, budget);
 }
