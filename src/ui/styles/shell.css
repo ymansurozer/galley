@@ -34,6 +34,8 @@
    beat. progress.ts drives it. */
 .top-progress {
   position: absolute;
+  /* The preview's width and position animate independently when a topic resets. */
+  overflow-x: clip;
   left: 0;
   right: 0;
   bottom: -1px;
