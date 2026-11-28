@@ -1891,6 +1891,51 @@ test("a block route refuses a block the desk's diff has moved on from, writing n
   });
 });
 
+test("a reload to an empty diff clears coverage totals", async () => {
+  await withBlockDesk("before\n", "after\n", async ({ st, root, url, g }) => {
+    await writeFile(path.join(root, ".gitignore"), ".galley/\n");
+    g(["add", ".gitignore"]);
+    g(["commit", "-qm", "ignore desk output"]);
+    const guide: Guide = {
+      overview: "o",
+      stages: [
+        {
+          id: "s",
+          label: "S",
+          groups: [
+            {
+              id: "g",
+              title: "G",
+              topics: [
+                {
+                  id: "call",
+                  title: "Call",
+                  recorded: "f.txt",
+                  body: "Explanation",
+                  covers: [{ path: "f.txt" }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    assert.equal((await post(url, "api/reload", { guide })).status, 200);
+    assert.ok(st.coverage!.totalLines > 0);
+    await writeFile(path.join(root, "f.txt"), "before\n");
+    assert.equal((await post(url, "api/reload", {})).status, 200);
+    assert.deepEqual(
+      [
+        st.coverage!.totalLines,
+        st.coverage!.topicLines,
+        st.coverage!.skimmedLines,
+        st.coverage!.uncoveredLines,
+      ],
+      [0, 0, 0, 0],
+    );
+  });
+});
+
 test("a reload to an empty diff keeps a split file's parts for when its blocks come back", async () => {
   const committed = lines30.join("\n") + "\n";
   const edited = lines30.map((l) => (l === "l3" || l === "l20" ? `${l}!` : l)).join("\n") + "\n";

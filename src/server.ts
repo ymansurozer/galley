@@ -54,6 +54,7 @@ import {
   roundOf,
   REVIEW_QUEUE_FILE,
   stampTopics,
+  stampCoverage,
   topicWarnings,
   syncGitState,
   uiQuestionPayload,
@@ -1235,6 +1236,7 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
             state.annotations = unvisitedAnnotations(state.annotations);
             if (state.guide?.stages) {
               stampTopics(state);
+              stampCoverage(state, state.guide);
               carryTopicSignOffs(state, saved);
             }
             // No rebuild to take them from, but the agent may have switched branches.
