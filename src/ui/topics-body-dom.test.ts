@@ -385,14 +385,15 @@ test("option source edits are readable when the displayed choices are identical"
 
 test("editing linked words keeps their common text once and the current link actionable", async () => {
   const { host, md } = fixture();
-  const before = 'Read [the old policy](/v1 "Former title") today.';
-  const after = 'Read [the **new** policy](/v2 "Current title") today.';
+  const before = 'Read [![Verified owner](/seal.png) the old policy](/v1 "Former title") today.';
+  const after =
+    'Read [![Verified owner](/seal.png) the **new** policy](/v2 "Current title") today.';
   await renderTopicBody(host, after, md, undefined, before);
   const p = host.querySelector("p[data-line='1']")!;
   assert.equal(host.querySelectorAll("p").length, 1);
   const link = p.querySelector("a")!;
   assert.equal(link.getAttribute("href"), "/v2");
-  assert.equal(link.getAttribute("aria-label"), "the new policy");
+  assert.equal(link.getAttribute("aria-label"), "Verified owner the new policy");
   assert.equal(link.querySelector("del")?.textContent, "old");
   assert.equal(link.querySelector("strong ins")?.textContent, "new");
   assert.deepEqual(
@@ -404,8 +405,8 @@ test("editing linked words keeps their common text once and the current link act
     copy.querySelectorAll(`.topic-link-change, ${omit}`).forEach((el) => el.remove());
     return copy.textContent;
   };
-  assert.equal(reading("ins"), "Read the old policy today.");
-  assert.equal(reading("del"), "Read the new policy today.");
+  assert.equal(reading("ins"), "Read  the old policy today.");
+  assert.equal(reading("del"), "Read  the new policy today.");
   let clicks = 0;
   link.addEventListener("click", () => clicks++);
   const mouse = host.ownerDocument.defaultView!.MouseEvent;

@@ -183,11 +183,16 @@ function planProse(
       const link = part.boundary;
       const priorLink = previous.boundary!;
       if (priorLink.innerHTML !== link.innerHTML) {
-        const label = link.textContent ?? "";
         const planned = apply.length;
         if (!planProse(priorLink, link, budget, apply)) return false;
         // Deleted label text reads inline but never contributes to the live link name.
-        if (apply.length > planned) apply.push(() => link.setAttribute("aria-label", label));
+        if (apply.length > planned) {
+          const label = link.cloneNode(true) as Element;
+          for (const img of label.querySelectorAll("img"))
+            img.replaceWith(img.getAttribute("alt") ?? "");
+          for (const br of label.querySelectorAll("br")) br.replaceWith(" ");
+          apply.push(() => link.setAttribute("aria-label", label.textContent ?? ""));
+        }
       }
       for (const attr of ["title", "href"]) {
         const prior = priorLink.getAttribute(attr) ?? "";

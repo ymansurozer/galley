@@ -430,7 +430,7 @@ Alpine.effect(() => {
 S.helpGroups = helpGroups;
 S.confirmYes = confirmYes;
 S.confirmNo = confirmNo;
-// Open the Send modal: a receipt of what's about to go, plus an empty (always fresh) note box.
+// Open the Send modal: a receipt of what's about to go, plus any note retained from a stale Send.
 // An attached agent picks the review up the instant it's sent, so there's no taking it back —
 // this is the moment to look, and to leave an overall instruction for the whole review.
 // The topics line says what is settled; the topic threads' requests and questions count in the

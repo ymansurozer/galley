@@ -849,6 +849,30 @@ test("a receipt opened before a topic update requires a new confirmation and kee
   assert.equal(f.saves.at(-1).overallNote, "Keep this note");
 });
 
+for (const reopen of [false, true]) {
+  test(`a late stale Send keeps the ${reopen ? "newer draft" : "dismissed note"}`, async (t) => {
+    const f = await outageFixture(t);
+    let refuse!: (outcome: "stale") => void;
+    f.S.send = () => new Promise<"stale">((resolve) => (refuse = resolve));
+    f.h.prepareSendReceipt();
+    f.S.sendOpen = true;
+    f.S.sendNote = "  First note  ";
+    const first = f.h.sendConfirm();
+    f.h.sendCancel();
+    if (reopen) {
+      f.h.prepareSendReceipt();
+      f.S.sendOpen = true;
+      f.S.sendNote = "New draft";
+    }
+    refuse("stale");
+    await first;
+    assert.match(f.S.toastMsg, /review the updated wording/i);
+    assert.equal(f.S.sendOpen, reopen);
+    if (!reopen) f.h.prepareSendReceipt();
+    assert.equal(f.S.sendNote, reopen ? "New draft" : "  First note  ");
+  });
+}
+
 test("an Ask whose save has not landed is marked undelivered and returns", async (t) => {
   const f = await outageFixture(t);
   f.desk.down = true;
@@ -896,6 +920,7 @@ test("a Send that lands after its dialog was cancelled leaves a newer dialog and
   const first = f.h.sendConfirm();
   f.h.sendCancel();
   // The reviewer opens Send again and starts a new note while the first request is out.
+  f.h.prepareSendReceipt();
   f.S.sendOpen = true;
   f.S.sendNote = "Second note";
   release();
