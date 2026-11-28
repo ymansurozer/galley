@@ -1,5 +1,6 @@
 import { renderCoverage } from "./topics-coverage-dom";
-import type { GuideLink, TopicCoverage } from "../types";
+import type { GuideLink, SentTopic, TopicCoverage, TopicStamp } from "../types";
+import { markTitleChanges } from "./topic-changes-dom";
 import { renderTopicBody } from "./topics-body-dom";
 import { esc } from "./html";
 import { keycapsHtml } from "./keycaps";
@@ -47,9 +48,19 @@ export function renderTopicsNav(host: HTMLElement, rows: TopicsNavRow[]) {
   host.innerHTML = rows.map(navRow).join("");
 }
 
-// Where the open topic stands: settled (its sign-off is current), or to do with its lines changed
-// since the reviewer's last round; and how many open change requests it holds.
-export type TopicStand = { settled: boolean; changed: boolean; requests?: number };
+// The open topic's current sign-off status, any reason it reopened, and its open change requests.
+export type TopicStand = {
+  settled: boolean;
+  changed?: TopicStamp["changed"];
+  requests?: number;
+  previous?: SentTopic & { round: number };
+};
+
+const changeLabels = {
+  text: "Topic text changed",
+  code: "Covered code changed",
+  both: "Topic text and covered code changed",
+};
 
 // The bar's end: Settle Topic (Mark Reviewed while it holds open change requests), or once settled
 // its state (Settled, or Reviewed with requests) and Reset.
@@ -70,22 +81,39 @@ export function renderTopicPage(
   host: HTMLElement,
   place: TopicPlace,
   md: (s: string) => string,
-  stand: TopicStand = { settled: false, changed: false },
+  stand: TopicStand = { settled: false },
   extras = { share: "", points: "" },
 ) {
   const { topic, group, stage } = place;
+  const previous = stand.previous;
+  const titleChanged = previous && previous.title !== topic.title;
+  const bodyChanged = previous && previous.body !== topic.body;
+  const comparing = titleChanged || bodyChanged;
   const where = `${stage.label} / ${group.title}`;
   const bar = `<div class="file-bar topics-bar"><span class="fb-path" title="${esc(where)}"><span class="fb-dir"><bdi>${esc(stage.label)} /&nbsp;</bdi></span><span class="fb-name">${esc(group.title)}</span></span><span class="fb-grow"></span>${extras.share}<span class="fb-actions">${barActions(signOffStand(stand.settled, stand.requests ?? 0))}</span></div>`;
   const tags = [
     topic.concern ? `<span class="topic-concern">${esc(topic.concern)}</span>` : "",
-    stand.changed ? `<span class="topic-changed">Changed since your last round</span>` : "",
+    stand.changed
+      ? `<span class="topic-changed">${stand.changed === true ? "Topic changed" : changeLabels[stand.changed]}</span>`
+      : "",
+    comparing
+      ? `<span class="topic-sent-changes">${stand.changed === "text" || stand.changed === "both" ? "Compared with round" : "Topic text changed since round"} ${esc(String(previous.round))}</span>`
+      : "",
   ].join("");
   const meta = tags ? `<div class="topic-meta">${tags}</div>` : "";
   const flag = topic.flag
     ? `<div class="topic-flag"><div class="topic-lab">${glyph("flag", "")}Flagged</div><div class="md">${md(topic.flag)}</div></div>`
     : "";
   host.innerHTML = `${bar}<article class="topic-page">${meta}<h1 class="topic-title">${esc(topic.title)}</h1><p class="topic-recorded"><b>Recorded:</b> ${esc(topic.recorded)}</p><div class="topic-body md"></div>${flag}${extras.points}</article>`;
-  void renderTopicBody(host.querySelector<HTMLElement>(".topic-body")!, topic.body, md);
+  if (titleChanged)
+    markTitleChanges(host.querySelector<HTMLElement>(".topic-title")!, previous.title, topic.title);
+  void renderTopicBody(
+    host.querySelector<HTMLElement>(".topic-body")!,
+    topic.body,
+    md,
+    undefined,
+    bodyChanged ? previous.body : undefined,
+  );
 }
 
 export type TopicsOverview = {

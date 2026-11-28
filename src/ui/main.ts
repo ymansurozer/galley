@@ -32,7 +32,7 @@ import { toggleSkimGroup } from "./skim";
 import { resetFolds } from "./fold";
 import { render, deferRender } from "./render";
 import { cur, prefetchContents } from "./contents";
-import { send, sendCancel, sendConfirm } from "./send";
+import { prepareSendReceipt, send, sendCancel, sendConfirm } from "./send";
 import { deskReachMessage, deskRestartCommand, installReach } from "./reach";
 import { adoptDeskStatus, pollState } from "./poll";
 import { defaultFileView, isMarkdownPath } from "./mdfile";
@@ -430,7 +430,7 @@ Alpine.effect(() => {
 S.helpGroups = helpGroups;
 S.confirmYes = confirmYes;
 S.confirmNo = confirmNo;
-// Open the Send modal: a receipt of what's about to go, plus an empty (always fresh) note box.
+// Open the Send modal: a receipt of what's about to go, plus any note retained from a stale Send.
 // An attached agent picks the review up the instant it's sent, so there's no taking it back —
 // this is the moment to look, and to leave an overall instruction for the whole review.
 // The topics line says what is settled; the topic threads' requests and questions count in the
@@ -443,8 +443,7 @@ const openSendModal = (msg: string, lanes: Store["sendLanes"], notSent = "") => 
     ? [topicsSendLine(topics.done, topics.total), ...(lanes ? topicParts() : [])].join(" · ")
     : "";
   S.sendLanes = lanes;
-  S.sendNote = "";
-  S.sendFailed = false;
+  prepareSendReceipt();
   S.sendOpen = true;
   setTimeout(() => $("sendNote")?.focus(), 0); // after Alpine shows it (mirrors the composer)
 };

@@ -21,10 +21,19 @@ import {
   buildReviewState,
   hash,
   loadLatestReview,
+  mergeReviewState,
   reviewDir,
   writeGlobalSettings,
 } from "./state.js";
-import type { ReviewComment, ReviewFile, ReviewResult, ReviewState } from "./types.js";
+import type {
+  AwaitEvent,
+  Guide,
+  ReviewComment,
+  ReviewFile,
+  ReviewResult,
+  ReviewState,
+  SaveStamp,
+} from "./types.js";
 import { isGuideBaseStale } from "./ui/guide-derive.js";
 import { agentPresence, unansweredAsks } from "./ui/topbar-derive.js";
 import { pendingAnswer } from "./ui/thread-derive.js";
@@ -545,18 +554,22 @@ test("a Send reports settled and to-do topics and starts the next round; reset c
       ],
     };
     st.topics = {
-      t1: { blocks: [], lines: 1, coverHash: "H1" },
+      t1: { blocks: [], lines: 1, coverHash: "H1", changed: "text" },
       t2: { blocks: [], lines: 1, coverHash: "H2" },
     };
     const seen = { token: null, reloadGeneration: 0, baseDiffHash: "base" };
     const poll = async () =>
       (await fetch(`${handle.url}api/poll`).then((r) => r.json())) as { round?: number };
+    const read = async () => fetch(`${handle.url}api/review`).then((r) => r.json());
     assert.equal((await poll()).round, undefined, "a new review is in round 1");
-    await post(handle.url, "api/save", {
+    assert.deepEqual((await read()).topicWarnings, { t1: "text" });
+    const saved = await post(handle.url, "api/save", {
       base: 0,
       changes: { settledTopics: { changed: [{ id: "t1", hash: "H1", round: 1 }], removed: [] } },
       seen,
     });
+    assert.deepEqual((await saved.json()).topicWarnings, {});
+    assert.deepEqual((await read()).topicWarnings, {});
     const sent = (await post(handle.url, "api/send", {
       base: 1,
       changes: {},
@@ -1512,6 +1525,7 @@ async function withBlockDesk(
   run: (desk: {
     st: ReviewState;
     root: string;
+    close: () => Promise<void>;
     url: string;
     g: (args: string[]) => string;
     move: (
@@ -1550,7 +1564,15 @@ async function withBlockDesk(
     return { status: res.status, ...((await res.json()) as { skipped?: boolean; code?: string }) };
   };
   try {
-    await run({ st, root, url: handle.url, g, move, index: () => g(["show", ":f.txt"]) });
+    await run({
+      st,
+      root,
+      url: handle.url,
+      g,
+      move,
+      index: () => g(["show", ":f.txt"]),
+      close: () => new Promise<void>((resolve) => handle.server.close(() => resolve())),
+    });
   } finally {
     handle.server.close();
     process.env.HOME = oldHome;
@@ -1559,6 +1581,212 @@ async function withBlockDesk(
 }
 
 const lines30 = Array.from({ length: 30 }, (_, i) => `l${i + 1}`);
+
+test("guide edits reopen settled topics for Send and stale saves cannot settle the revision", async () => {
+  await withBlockDesk("before\n", "after\n", async ({ st, root, url, g }) => {
+    await writeFile(path.join(root, ".gitignore"), ".galley/\n");
+    g(["add", ".gitignore"]);
+    g(["commit", "-qm", "ignore desk output"]);
+    const topic = {
+      id: "call",
+      title: "Initial call",
+      recorded: "f.txt",
+      body: 'Initial explanation.\n\n```options\n[{"label":"A","recommended":true},{"label":"B"}]\n```',
+      covers: [{ path: "f.txt" }],
+    };
+    const guide: Guide = {
+      overview: "o",
+      stages: [{ id: "s", label: "S", groups: [{ id: "g", title: "G", topics: [topic] }] }],
+    };
+    const reload = async () => assert.equal((await post(url, "api/reload", { guide })).status, 200);
+    const seen = async (desk: string): Promise<SaveStamp> => {
+      const p = (await fetch(`${desk}api/poll`).then((r) => r.json())) as Omit<
+        SaveStamp,
+        "token"
+      > & {
+        uiProxy: { token: string } | null;
+      };
+      return {
+        token: p.uiProxy?.token ?? null,
+        reloadGeneration: p.reloadGeneration,
+        baseDiffHash: p.baseDiffHash,
+      };
+    };
+    const settleBody = async () => {
+      const { coverHash: hash, textHash, revision } = st.topics!.call!;
+      return {
+        base: st.saveNumber ?? 0,
+        changes: {
+          settledTopics: { changed: [{ id: "call", hash, textHash, revision }], removed: [] },
+        },
+        seen: await seen(url),
+      };
+    };
+    const settle = async () => {
+      assert.equal((await post(url, "api/save", await settleBody())).status, 200);
+      assert.equal(st.settledTopics?.call?.textHash, st.topics?.call?.textHash);
+      assert.equal(st.topics?.call?.changed, undefined);
+    };
+
+    await reload();
+    const cover = st.topics?.call?.coverHash;
+    const checkRevision = async () => {
+      const poll = await fetch(`${url}api/poll`).then((r) => r.json());
+      assert.equal(poll.topicRevision, st.topicRevision);
+      assert.equal(st.topics?.call?.revision, st.topicRevision);
+    };
+    const initialRevision = st.topicRevision!;
+    guide.overview = "Overview revised";
+    await reload();
+    assert.equal(st.topicRevision, initialRevision);
+    for (const edit of [
+      () => (topic.title = "Revised call"),
+      () => (topic.body = topic.body.replace("Initial explanation.", "New explanation.")),
+      () =>
+        (topic.body = topic.body.replace(
+          '"A","recommended":true},{"label":"B"',
+          '"A"},{"label":"B","recommended":true',
+        )),
+    ]) {
+      await settle();
+      const previousRevision: number = st.topicRevision!;
+      edit();
+      await reload();
+      assert.equal(st.topicRevision, previousRevision + 1);
+      await checkRevision();
+      assert.equal(st.topics?.call?.coverHash, cover);
+      assert.equal(st.topics?.call?.changed, "text");
+      assert.deepEqual(st.settledTopics, {});
+      const sent = await post(url, "api/send", {
+        base: st.saveNumber,
+        changes: {},
+        seen: await seen(url),
+        overallNote: "",
+      });
+      assert.equal(sent.status, 200);
+      const event = (await awaitEvent(url, "?timeout=1").then((r) => r.json())) as AwaitEvent;
+      assert.equal(event.kind, "review");
+      assert.deepEqual(event.result.topics, { settled: [], todo: ["call"] });
+    }
+    await settle();
+    const stale = await settleBody();
+    const saved = await loadLatestReview(root, st.session);
+    assert.ok(saved);
+    const base = await buildReviewState(root, { session: st.session });
+    assert.ok(base);
+    const restarted = await mergeReviewState(base, saved);
+    assert.deepEqual(restarted.settledTopics, st.settledTopics);
+    assert.equal(restarted.topicRevision, st.topicRevision);
+    const desk = await startServer({ state: restarted, open: false, idleTimeoutMs: 0 });
+    try {
+      topic.body += "\n\nA later revision.";
+      assert.equal((await post(desk.url, "api/reload", { guide })).status, 200);
+      assert.equal(restarted.topics?.call?.changed, "text");
+      // The diff and save number still match. The old text identity alone must refuse this.
+      const ack = await post(desk.url, "api/save", stale);
+      assert.equal(ack.status, 200);
+      assert.equal((await ack.json()).unplaced, true);
+      assert.deepEqual(restarted.settledTopics, {});
+      const { coverHash: hash, textHash, revision } = restarted.topics!.call!;
+      const current = {
+        base: restarted.saveNumber,
+        changes: {
+          settledTopics: { changed: [{ id: "call", hash, textHash, revision }], removed: [] },
+        },
+        seen: await seen(desk.url),
+      };
+      assert.equal((await post(desk.url, "api/save", current)).status, 200);
+      assert.equal((await post(desk.url, "api/save", stale)).status, 200);
+      assert.equal(restarted.settledTopics?.call?.textHash, textHash);
+      await writeFile(path.join(root, "f.txt"), "before\n");
+      assert.equal((await post(desk.url, "api/reload", {})).status, 200);
+      assert.equal(restarted.topics?.call?.changed, "code");
+      assert.deepEqual(restarted.settledTopics, {});
+    } finally {
+      desk.server.close();
+    }
+  });
+});
+
+test("the desk refuses a replayed topic save after the wording changes and returns", async () => {
+  await withBlockDesk("before\n", "after\n", async ({ st, url, root, g }) => {
+    await writeFile(path.join(root, ".gitignore"), ".galley/\n");
+    g(["add", ".gitignore"]);
+    g(["commit", "-qm", "ignore desk output"]);
+    const topic = {
+      id: "call",
+      title: "Original",
+      body: "Body",
+      recorded: "f.txt",
+      covers: [{ path: "f.txt" }],
+    };
+    const other = { ...topic, id: "other", title: "Another call" };
+    const guide = {
+      overview: "Overview",
+      stages: [{ id: "s", label: "S", groups: [{ id: "g", title: "G", topics: [topic, other] }] }],
+    };
+    const reload = async () => assert.equal((await post(url, "api/reload", { guide })).status, 200);
+    await reload();
+    const { coverHash: hash, textHash, revision } = st.topics!.call!;
+    const original = { id: "call", hash, textHash, revision, settlementId: "original" };
+    const comment = { id: "note", role: "user", path: "f.txt", body: "Keep this note" };
+    const seen = { token: null, reloadGeneration: 1, baseDiffHash: st.baseDiffHash };
+    const delta = {
+      base: st.saveNumber ?? 0,
+      seen,
+      changes: {
+        settledTopics: { changed: [original], removed: [] },
+        comments: { changed: [comment], removed: [] },
+      },
+    };
+    assert.equal((await post(url, "api/save", delta)).status, 200);
+    assert.equal(st.settledTopics?.call?.settlementId, "original");
+    topic.title = "Different wording";
+    await reload();
+    topic.title = "Original";
+    await reload();
+    assert.equal(st.topics?.call?.textHash, textHash);
+    assert.notEqual(st.topics?.call?.revision, revision);
+    assert.deepEqual(st.settledTopics, {});
+    for (const body of [
+      delta,
+      { seen, settledTopics: { call: original } },
+      {
+        ...delta,
+        changes: {
+          settledTopics: { removed: [], changed: [{ ...original, revision: undefined }] },
+        },
+      },
+      { seen, settledTopics: { call: { ...original, revision: undefined } } },
+    ]) {
+      const replay = await post(url, "api/save", body);
+      assert.equal(replay.status, 200);
+      assert.equal((await replay.json()).unplaced, true);
+      assert.deepEqual(st.settledTopics, {});
+      assert.equal(st.comments[0]?.id, "note");
+    }
+    const sent = await post(url, "api/send", {});
+    assert.equal(sent.status, 200);
+    const event = (await awaitEvent(url, "?timeout=1").then((r) => r.json())) as AwaitEvent;
+    assert.equal(event.kind, "review");
+    assert.deepEqual(event.result.topics, { settled: [], todo: ["call", "other"] });
+
+    const fresh = { ...original, revision: st.topics!.call!.revision, settlementId: "fresh" };
+    const beforeOtherEdit = st.topicRevision!;
+    other.title = "Another revised call";
+    await reload();
+    assert.equal(st.topicRevision, beforeOtherEdit + 1);
+    assert.equal(st.topics!.call!.revision, fresh.revision);
+    const saved = await post(url, "api/save", {
+      ...delta,
+      base: st.saveNumber,
+      changes: { settledTopics: { changed: [fresh], removed: [] } },
+    });
+    assert.equal(saved.status, 200);
+    assert.equal(st.settledTopics?.call?.settlementId, "fresh");
+  });
+});
+
 // lines30 with the given edits made: lines inserted after a line, a line replaced, a line gone.
 const edit30 = (edits: { a?: true; ten?: string; x?: true; d?: true }, eol = "\n") =>
   lines30
@@ -1660,6 +1888,51 @@ test("a block route refuses a block the desk's diff has moved on from, writing n
     assert.deepEqual(st.stagedChangeKeys ?? [], []);
     assert.equal((await move("api/stage-change", "additions:21:0:1", n2)).skipped, false);
     assert.equal(index(), edited(false));
+  });
+});
+
+test("a reload to an empty diff clears coverage totals", async () => {
+  await withBlockDesk("before\n", "after\n", async ({ st, root, url, g }) => {
+    await writeFile(path.join(root, ".gitignore"), ".galley/\n");
+    g(["add", ".gitignore"]);
+    g(["commit", "-qm", "ignore desk output"]);
+    const guide: Guide = {
+      overview: "o",
+      stages: [
+        {
+          id: "s",
+          label: "S",
+          groups: [
+            {
+              id: "g",
+              title: "G",
+              topics: [
+                {
+                  id: "call",
+                  title: "Call",
+                  recorded: "f.txt",
+                  body: "Explanation",
+                  covers: [{ path: "f.txt" }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    assert.equal((await post(url, "api/reload", { guide })).status, 200);
+    assert.ok(st.coverage!.totalLines > 0);
+    await writeFile(path.join(root, "f.txt"), "before\n");
+    assert.equal((await post(url, "api/reload", {})).status, 200);
+    assert.deepEqual(
+      [
+        st.coverage!.totalLines,
+        st.coverage!.topicLines,
+        st.coverage!.skimmedLines,
+        st.coverage!.uncoveredLines,
+      ],
+      [0, 0, 0, 0],
+    );
   });
 });
 
@@ -3258,6 +3531,28 @@ test("a Send whose tab is gone before its answer still reaches the waiting agent
   });
 });
 
+test("a finalized desk retains queued reviews when only the optional Send marker is malformed", async () => {
+  await withServer(async (first, root, st) => {
+    await post(first.url, "api/send", { overallNote: "first" });
+    await new Promise<void>((resolve) => first.server.close(() => resolve()));
+    const file = path.join(await reviewDir(root, st.session), "undelivered-reviews.queue");
+    const queue = JSON.parse(await readFile(file, "utf8"));
+    await writeFile(file, JSON.stringify({ ...queue, lastSendId: 47 }));
+    const next = await startServer({ state: st, open: false });
+    try {
+      assert.equal((await getState(next.url)).queuedReviews, 1);
+      assert.equal((await post(next.url, "api/send", { overallNote: "second" })).status, 200);
+      const saved = JSON.parse(await readFile(file, "utf8"));
+      assert.deepEqual(
+        saved.reviews.map((ev: { result: ReviewResult }) => ev.result.overallNote),
+        ["first", "second"],
+      );
+    } finally {
+      next.server.close();
+    }
+  });
+});
+
 test("an unreadable review queue logs once and starts empty; it cannot be loaded as review state", async (t) => {
   await withServer(async (first, root, st) => {
     await new Promise<void>((resolve) => first.server.close(() => resolve()));
@@ -3514,5 +3809,183 @@ test("a topic question reaches await on the topic lane, the agent answers by thr
     assert.equal(unknown.status, 404);
     await post(handle.url, "api/reset", {});
     assert.deepEqual(st.topicThreads, []);
+  });
+});
+
+test("successful Sends persist all live topic text through guide replacement and restart", async () => {
+  await withBlockDesk("before\n", "after\n", async ({ st, root, url, g, close }) => {
+    await writeFile(path.join(root, ".gitignore"), ".galley/\n");
+    g(["add", ".gitignore"]);
+    g(["commit", "-qm", "ignore desk output"]);
+    const topic = (id: string, title: string, body: string) => ({
+      id,
+      title,
+      body,
+      recorded: "f.txt",
+      covers: [{ path: "f.txt" }],
+    });
+    const initial = [
+      topic("settled", "One", "Try once."),
+      topic("pending", "Two", "Keep the draft."),
+      topic("removed", "Three", "Old topic."),
+    ];
+    const intermediate = [topic("settled", "One revised", "Try twice."), ...initial.slice(1)];
+    const latest = [
+      topic("settled", "One revised again", "Try three times."),
+      topic("pending", "Two revised", "Discard the draft."),
+      topic("new", "Four", "New topic."),
+    ];
+    const sentTopics = {
+      round: 1,
+      topics: {
+        settled: { title: "One", body: "Try once." },
+        pending: { title: "Two", body: "Keep the draft." },
+        removed: { title: "Three", body: "Old topic." },
+      },
+    };
+    const reload = async (topics: typeof initial) =>
+      assert.equal(
+        (
+          await post(url, "api/reload", {
+            guide: {
+              overview: "o",
+              stages: [{ id: "s", label: "S", groups: [{ id: "g", title: "G", topics }] }],
+            },
+          })
+        ).status,
+        200,
+      );
+    const settle = async (desk: string, state: ReviewState) => {
+      const { coverHash: hash, textHash, revision } = state.topics!.settled!;
+      const poll = await fetch(`${desk}api/poll`).then((res) => res.json());
+      const seen = {
+        token: null,
+        reloadGeneration: poll.reloadGeneration,
+        baseDiffHash: state.baseDiffHash,
+      };
+      assert.equal(
+        (
+          await post(desk, "api/save", {
+            base: state.saveNumber ?? 0,
+            changes: {
+              settledTopics: {
+                changed: [{ id: "settled", hash, textHash, revision }],
+                removed: [],
+              },
+            },
+            seen,
+            sentTopics: { round: 300, topics: {} },
+          })
+        ).status,
+        200,
+      );
+      assert.equal(state.settledTopics?.settled?.textHash, textHash);
+    };
+
+    await reload(initial);
+    const loaded = await loadLatestReview(root, st.session);
+    assert.ok(loaded);
+    assert.equal(loaded.sentTopics, undefined, "a guide alone creates no baseline");
+    await settle(url, st);
+    assert.equal(
+      (await post(url, "api/send", { sentTopics: { round: 99, topics: {} } })).status,
+      200,
+    );
+    assert.deepEqual((await getState(url)).sentTopics, sentTopics);
+    const receiptRevision = st.topicRevision;
+    await reload(intermediate);
+    await reload(latest);
+    assert.deepEqual((await getState(url)).sentTopics, sentTopics);
+    const directory = await reviewDir(root, st.session);
+    const files = [st.persistFile!, `${st.id}-result.json`, "undelivered-reviews.queue"];
+    const disk = await Promise.all(
+      files.map((file) => readFile(path.join(directory, file), "utf8")),
+    );
+    const refused = await post(url, "api/send", {
+      confirmedTopicRevision: receiptRevision,
+      overallNote: "Review these changes",
+    });
+    assert.equal(refused.status, 409);
+    assert.equal((await refused.json()).code, "STALE_TOPIC_SEND");
+    assert.equal((await getState(url)).round, 2);
+    assert.deepEqual((await getState(url)).sentTopics, sentTopics);
+    assert.deepEqual(
+      await Promise.all(files.map((file) => readFile(path.join(directory, file), "utf8"))),
+      disk,
+    );
+    await close();
+    const saved = await loadLatestReview(root, st.session);
+    const base = await buildReviewState(root, { session: st.session });
+    assert.ok(saved && base);
+    const restarted = await mergeReviewState(base, saved);
+    const desk = await startServer({ state: restarted, open: false, idleTimeoutMs: 0 });
+    try {
+      assert.deepEqual((await getState(desk.url)).sentTopics, sentTopics);
+      const poll = await fetch(`${desk.url}api/poll`).then((res) => res.json());
+      assert.equal(poll.sentTopicsRound, 1);
+      assert.equal(poll.sentTopics, undefined);
+      const event = (await awaitEvent(desk.url, "?timeout=1").then((res) =>
+        res.json(),
+      )) as AwaitEvent;
+      assert.equal(event.kind, "review");
+      assert.deepEqual(event.result.topics, { settled: ["settled"], todo: ["pending", "removed"] });
+      await settle(desk.url, restarted);
+      assert.deepEqual((await getState(desk.url)).sentTopics, sentTopics);
+      const dir = await reviewDir(root, st.session);
+      const queue = path.join(dir, "undelivered-reviews.queue");
+      const rename = fs.rename;
+      const result = path.join(dir, `${st.id}-result.json`);
+      const resultWrite = fs.writeFile;
+      const failResult = mock.method(
+        fs,
+        "writeFile",
+        async (...args: Parameters<typeof resultWrite>) => {
+          if (args[0] === result) throw new Error("cannot write result");
+          return resultWrite(...args);
+        },
+      );
+      try {
+        assert.equal((await post(desk.url, "api/send", {})).status, 500);
+        assert.deepEqual((await getState(desk.url)).sentTopics, sentTopics);
+        assert.deepEqual((await loadLatestReview(root, st.session))?.sentTopics, sentTopics);
+      } finally {
+        failResult.mock.restore();
+      }
+      for (const target of [path.join(dir, st.persistFile!), queue]) {
+        const fault = mock.method(
+          fs,
+          "rename",
+          async (...[from, to]: Parameters<typeof rename>) => {
+            if (to === target) throw new Error("cannot commit Send");
+            return rename(from, to);
+          },
+        );
+        try {
+          assert.equal((await post(desk.url, "api/send", {})).status, 500);
+          assert.deepEqual((await getState(desk.url)).sentTopics, sentTopics);
+          const afterFailure = await loadLatestReview(root, st.session);
+          assert.deepEqual(afterFailure?.sentTopics, sentTopics);
+          assert.equal(afterFailure?.round, 2);
+        } finally {
+          fault.mock.restore();
+        }
+      }
+      assert.equal((await post(desk.url, "api/send", {})).status, 200);
+      const next = {
+        round: 2,
+        topics: {
+          settled: { title: "One revised again", body: "Try three times." },
+          pending: { title: "Two revised", body: "Discard the draft." },
+          new: { title: "Four", body: "New topic." },
+        },
+      };
+      assert.deepEqual((await getState(desk.url)).sentTopics, next);
+      assert.deepEqual((await loadLatestReview(root, st.session))?.sentTopics, next);
+      assert.equal((await post(desk.url, "api/reset", {})).status, 200);
+      assert.equal((await getState(desk.url)).sentTopics, undefined);
+      assert.equal((await loadLatestReview(root, st.session))?.sentTopics, undefined);
+    } finally {
+      await new Promise<void>((resolve) => desk.server.close(() => resolve()));
+    }
   });
 });
