@@ -2184,12 +2184,18 @@ export async function writeFileAtomic(file: string, data: string | Uint8Array) {
   await fs.rename(tmp, file);
 }
 
-export async function persistReview(state: ReviewState) {
+// The private commit marker shares the agent queue's atomic write. Reads of a staged
+// review can promote its Send only if that write committed, even after a crash.
+export const REVIEW_QUEUE_FILE = "undelivered-reviews.queue";
+
+type PendingSend = Pick<ReviewState, "sentTopics"> & { id: string; round: number };
+
+export async function persistReview(state: ReviewState, pendingSend?: PendingSend) {
   const dir = await reviewDir(state.root, state.session);
   state.updatedAt = nowIso();
   const file = path.join(dir, state.persistFile ?? reviewFileName(state));
   state.persistFile = path.basename(file);
-  await writeFileAtomic(file, JSON.stringify(state, null, 2) + "\n");
+  await writeFileAtomic(file, JSON.stringify({ ...state, pendingSend }, null, 2) + "\n");
   return file;
 }
 
@@ -2201,8 +2207,20 @@ export async function loadLatestReview(root: string, session: string) {
     .sort()
     .reverse()) {
     const full = path.join(dir, name);
-    const state = JSON.parse(await fs.readFile(full, "utf8")) as ReviewState;
+    const { pendingSend, ...state } = JSON.parse(await fs.readFile(full, "utf8")) as ReviewState & {
+      pendingSend?: PendingSend;
+    };
     if (state.root !== root) continue;
+    if (pendingSend) {
+      const committed = await fs
+        .readFile(path.join(dir, REVIEW_QUEUE_FILE), "utf8")
+        .then((raw) => JSON.parse(raw).lastSendId === pendingSend.id)
+        .catch(() => false);
+      if (committed) {
+        state.round = pendingSend.round;
+        state.sentTopics = pendingSend.sentTopics;
+      }
+    }
     state.persistFile = name;
     state.comments ??= [];
     state.changes ??= [];
@@ -2811,6 +2829,7 @@ export async function mergeReviewState(
     // On the guide, not the diff: a re-diff never moves them. A new guide does (carryTopicThreads).
     topicThreads: saved.topicThreads ?? base.topicThreads,
     round: saved.round,
+    sentTopics: saved.sentTopics,
     persistFile: saved.persistFile,
   } satisfies ReviewState;
   signOffCoveredFiles(merged);

@@ -6,6 +6,7 @@ import footnote from "markdown-it-footnote";
 import createDOMPurify from "dompurify";
 import { sourceLine } from "./markdown-source";
 import { diagramFit, diagramLoader, renderTopicBody } from "./topics-body-dom";
+import { markParts, underPart } from "./topicthreads-dom";
 
 function fixture() {
   const window = new Window();
@@ -143,4 +144,85 @@ test("a diagram is drawn at the text size of the body around it", async () => {
     },
   }));
   assert.deepEqual(sizes, [12]);
+});
+
+test("structured history is sanitized and inert while current block addresses and links keep working", async () => {
+  const { host } = fixture();
+  const window = host.ownerDocument.defaultView!;
+  const renderer = new MarkdownIt({ html: false }).use(sourceLine);
+  const purify = createDOMPurify(window as never);
+  const md = (s: string) => purify.sanitize(`<div>${renderer.render(s)}</div>`);
+  const previous = [
+    "Retry **once** and [read more][read].",
+    "",
+    "```lines",
+    "private.ts:4-8",
+    "```",
+    "",
+    "> [Old link](https://example.com/old) <img src=x onerror=alert(1)>",
+    "",
+    "[read]: https://example.com/current",
+  ].join("\n");
+  const body = [
+    "Retry **twice** and [read more][read].",
+    "",
+    "```lines",
+    "public.ts:1-2",
+    "```",
+    "",
+    "New block.",
+    "",
+    "[read]: https://example.com/current",
+  ].join("\n");
+  host.className = "topic-body";
+  host.ownerDocument.body.append(host);
+  await renderTopicBody(host, body, md, undefined, previous);
+  assert.equal(host.querySelector("strong del")?.textContent, "once");
+  assert.equal(host.querySelector("strong ins")?.textContent, "twice");
+  assert.equal(host.querySelectorAll('a[href="https://example.com/current"]').length, 1);
+  const history = [...host.querySelectorAll(".topic-removed-block")];
+  assert.equal(history.length, 2);
+  assert.match(history[0]?.querySelector("pre")?.textContent ?? "", /private\.ts:4-8/);
+  assert.equal(history[1]?.querySelector("a")?.getAttribute("href"), null);
+  assert.match(history[1]?.textContent ?? "", /Old link <img src=x onerror=alert\(1\)>/);
+  assert.equal(host.querySelector("img, [data-topic-history] [data-line]"), null);
+  const parts = markParts(
+    host.parentElement!,
+    ["body:1", "body:3", "body:7"],
+    "body:7",
+    new Set(["body:7"]),
+  );
+  assert.equal(parts.get("body:3")?.querySelector(".topic-lines")?.getAttribute("data-line"), "3");
+  const comment = underPart(parts.get("body:7")!);
+  comment.textContent = "Existing discussion";
+  assert.equal(comment.previousElementSibling?.querySelector("p")?.textContent, "New block.");
+  const clicks: string[] = [];
+  host.addEventListener("click", (event) => {
+    clicks.push(
+      (event.target as HTMLElement).closest<HTMLElement>("[data-part]")?.dataset.part ?? "",
+    );
+  });
+  const click = (el: Element) =>
+    el.dispatchEvent(
+      new window.MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }),
+    );
+  assert.equal(click(host.querySelector("strong del")!), false);
+  assert.equal(click(history[1]!.querySelector("a")!), false);
+  click(host.querySelector("strong ins")!);
+  assert.deepEqual(clicks, ["body:1"]);
+});
+
+test("an oversized prose edit falls back to labelled whole blocks", async () => {
+  const { host } = fixture();
+  const renderer = new MarkdownIt().use(sourceLine);
+  const previous = "old ".repeat(2500).trim();
+  const body = "new ".repeat(2500).trim();
+  await renderTopicBody(host, body, (s) => renderer.render(s), undefined, previous);
+  assert.equal(host.querySelector(".topic-removed-block p")?.textContent, previous);
+  assert.equal(host.querySelector("p[data-topic-added]")?.textContent, body);
+  assert.deepEqual(
+    [...host.querySelectorAll(".topic-change-label")].map((el) => el.textContent),
+    ["Removed", "Added"],
+  );
+  assert.equal(host.querySelector("ins, del"), null);
 });

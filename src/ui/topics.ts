@@ -82,17 +82,22 @@ export function renderTopics() {
     const settled = topicSettled(S.state, place.topic.id);
     const changed = settled ? undefined : S.state.topics?.[place.topic.id]?.changed;
     const requests = topicBlockers(threads, place.topic.id).length;
+    const sent = S.state.sentTopics;
+    const previous =
+      sent && Object.hasOwn(sent.topics, place.topic.id)
+        ? { ...sent.topics[place.topic.id]!, round: sent.round }
+        : undefined;
     renderTopicPage(
       page,
       place,
       renderMarkdown,
-      { settled, changed, requests },
+      { settled, changed, requests, previous },
       {
         share: renderTopicShare(lines, c ? c.totalLines - c.skimmedLines : 0),
         points: renderPoints(topicPoints(place.topic, S.state), lines, hasUi(), pointsCount),
       },
     );
-    decorateTopicPage(page, place.topic);
+    decorateTopicPage(page, place.topic, previous?.body);
   } else {
     overviewRoom = page.clientWidth;
     renderTopicsOverview(page, overview(overviewRoom), renderMarkdown);

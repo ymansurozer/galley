@@ -229,6 +229,12 @@ export type GuideTopic = {
   // App paths to look at.
   pages?: string[];
 };
+// Authored text retained by the desk as it stood at Send, independent of sign-off.
+export type SentTopic = Pick<GuideTopic, "title" | "body">;
+
+// One sent round of authored topic text. The desk replaces the set on each successful Send.
+export type SentTopics = { round: number; topics: Record<string, SentTopic> };
+
 // An agent explains why these changes need no topic and may cite the reviewer’s rule.
 // Coverage-only: these claims never fold Code mode, whose skims live on files entries.
 export type GuideSkim = { reason: string; rule?: string; covers: Cover[] };
@@ -389,6 +395,8 @@ export type ReviewState = {
   topics?: Record<string, TopicStamp>;
   // Advances when a topic's code or text identity changes, even if it returns to an older value.
   topicRevision?: number;
+  // Server-owned comparison baseline. Absent until there has been a Send with topics.
+  sentTopics?: SentTopics;
   // Server-owned split rebuilt on attach/reload; absent without stages. The tab displays it
   // rather than resolving possibly stale guide spans itself (TopicCoverage records the partition).
   coverage?: TopicCoverage;
@@ -866,7 +874,11 @@ export type PollPayload = Pick<
   | "project"
   | "branch"
   | "round"
-> & { saveNumber: number };
+> & {
+  saveNumber: number;
+  // Lets a tab fetch the latest comparison without sending the text in every heartbeat.
+  sentTopicsRound?: number;
+};
 
 // The desk's reviewer-owned fields, the save number they're at, and the diff they're keyed to
 // (GET /api/review). What an idle tab takes when another tab's save landed: never the full state,

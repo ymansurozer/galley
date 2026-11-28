@@ -1,3 +1,4 @@
+import { markBodyChanges } from "./topic-changes-dom";
 import { parseTopicBody } from "./topics-body-derive";
 
 type Diagrams = {
@@ -55,12 +56,14 @@ export async function renderTopicBody(
   body: string,
   md: (source: string) => string,
   load: () => Promise<Diagrams> = loadDiagrams,
+  previous?: string,
 ): Promise<void> {
   const doc = host.ownerDocument;
   const pending: Array<{ el: HTMLElement; source: string }> = [];
   // References and footnotes belong to the whole document, even across special fences.
   // md returns sanitised HTML; only then replace the source-stamped fence elements.
   host.innerHTML = md(body);
+  if (previous !== undefined && previous !== body) markBodyChanges(host, previous, body, md);
   for (const block of parseTopicBody(body)) {
     // An options block is drawn by its topic's page (topicthreads.ts).
     if (block.kind !== "mermaid" && block.kind !== "lines") continue;

@@ -1525,6 +1525,7 @@ async function withBlockDesk(
   run: (desk: {
     st: ReviewState;
     root: string;
+    close: () => Promise<void>;
     url: string;
     g: (args: string[]) => string;
     move: (
@@ -1563,7 +1564,15 @@ async function withBlockDesk(
     return { status: res.status, ...((await res.json()) as { skipped?: boolean; code?: string }) };
   };
   try {
-    await run({ st, root, url: handle.url, g, move, index: () => g(["show", ":f.txt"]) });
+    await run({
+      st,
+      root,
+      url: handle.url,
+      g,
+      move,
+      index: () => g(["show", ":f.txt"]),
+      close: () => new Promise<void>((resolve) => handle.server.close(() => resolve())),
+    });
   } finally {
     handle.server.close();
     process.env.HOME = oldHome;
@@ -3733,5 +3742,165 @@ test("a topic question reaches await on the topic lane, the agent answers by thr
     assert.equal(unknown.status, 404);
     await post(handle.url, "api/reset", {});
     assert.deepEqual(st.topicThreads, []);
+  });
+});
+
+test("successful Sends persist all live topic text through guide replacement and restart", async () => {
+  await withBlockDesk("before\n", "after\n", async ({ st, root, url, g, close }) => {
+    await writeFile(path.join(root, ".gitignore"), ".galley/\n");
+    g(["add", ".gitignore"]);
+    g(["commit", "-qm", "ignore desk output"]);
+    const topic = (id: string, title: string, body: string) => ({
+      id,
+      title,
+      body,
+      recorded: "f.txt",
+      covers: [{ path: "f.txt" }],
+    });
+    const initial = [
+      topic("settled", "One", "Try once."),
+      topic("pending", "Two", "Keep the draft."),
+      topic("removed", "Three", "Old topic."),
+    ];
+    const intermediate = [topic("settled", "One revised", "Try twice."), ...initial.slice(1)];
+    const latest = [
+      topic("settled", "One revised again", "Try three times."),
+      topic("pending", "Two revised", "Discard the draft."),
+      topic("new", "Four", "New topic."),
+    ];
+    const sentTopics = {
+      round: 1,
+      topics: {
+        settled: { title: "One", body: "Try once." },
+        pending: { title: "Two", body: "Keep the draft." },
+        removed: { title: "Three", body: "Old topic." },
+      },
+    };
+    const reload = async (topics: typeof initial) =>
+      assert.equal(
+        (
+          await post(url, "api/reload", {
+            guide: {
+              overview: "o",
+              stages: [{ id: "s", label: "S", groups: [{ id: "g", title: "G", topics }] }],
+            },
+          })
+        ).status,
+        200,
+      );
+    const settle = async (desk: string, state: ReviewState) => {
+      const { coverHash: hash, textHash, revision } = state.topics!.settled!;
+      const poll = await fetch(`${desk}api/poll`).then((res) => res.json());
+      const seen = {
+        token: null,
+        reloadGeneration: poll.reloadGeneration,
+        baseDiffHash: state.baseDiffHash,
+      };
+      assert.equal(
+        (
+          await post(desk, "api/save", {
+            base: state.saveNumber ?? 0,
+            changes: {
+              settledTopics: {
+                changed: [{ id: "settled", hash, textHash, revision }],
+                removed: [],
+              },
+            },
+            seen,
+            sentTopics: { round: 300, topics: {} },
+          })
+        ).status,
+        200,
+      );
+      assert.equal(state.settledTopics?.settled?.textHash, textHash);
+    };
+
+    await reload(initial);
+    const loaded = await loadLatestReview(root, st.session);
+    assert.ok(loaded);
+    assert.equal(loaded.sentTopics, undefined, "a guide alone creates no baseline");
+    await settle(url, st);
+    assert.equal(
+      (await post(url, "api/send", { sentTopics: { round: 99, topics: {} } })).status,
+      200,
+    );
+    assert.deepEqual((await getState(url)).sentTopics, sentTopics);
+    await reload(intermediate);
+    await reload(latest);
+    assert.deepEqual((await getState(url)).sentTopics, sentTopics);
+    await close();
+    const saved = await loadLatestReview(root, st.session);
+    const base = await buildReviewState(root, { session: st.session });
+    assert.ok(saved && base);
+    const restarted = await mergeReviewState(base, saved);
+    const desk = await startServer({ state: restarted, open: false, idleTimeoutMs: 0 });
+    try {
+      assert.deepEqual((await getState(desk.url)).sentTopics, sentTopics);
+      const poll = await fetch(`${desk.url}api/poll`).then((res) => res.json());
+      assert.equal(poll.sentTopicsRound, 1);
+      assert.equal(poll.sentTopics, undefined);
+      const event = (await awaitEvent(desk.url, "?timeout=1").then((res) =>
+        res.json(),
+      )) as AwaitEvent;
+      assert.equal(event.kind, "review");
+      assert.deepEqual(event.result.topics, { settled: ["settled"], todo: ["pending", "removed"] });
+      await settle(desk.url, restarted);
+      assert.deepEqual((await getState(desk.url)).sentTopics, sentTopics);
+      const dir = await reviewDir(root, st.session);
+      const queue = path.join(dir, "undelivered-reviews.queue");
+      const rename = fs.rename;
+      const result = path.join(dir, `${st.id}-result.json`);
+      const resultWrite = fs.writeFile;
+      const failResult = mock.method(
+        fs,
+        "writeFile",
+        async (...args: Parameters<typeof resultWrite>) => {
+          if (args[0] === result) throw new Error("cannot write result");
+          return resultWrite(...args);
+        },
+      );
+      try {
+        assert.equal((await post(desk.url, "api/send", {})).status, 500);
+        assert.deepEqual((await getState(desk.url)).sentTopics, sentTopics);
+        assert.deepEqual((await loadLatestReview(root, st.session))?.sentTopics, sentTopics);
+      } finally {
+        failResult.mock.restore();
+      }
+      for (const target of [path.join(dir, st.persistFile!), queue]) {
+        const fault = mock.method(
+          fs,
+          "rename",
+          async (...[from, to]: Parameters<typeof rename>) => {
+            if (to === target) throw new Error("cannot commit Send");
+            return rename(from, to);
+          },
+        );
+        try {
+          assert.equal((await post(desk.url, "api/send", {})).status, 500);
+          assert.deepEqual((await getState(desk.url)).sentTopics, sentTopics);
+          const afterFailure = await loadLatestReview(root, st.session);
+          assert.deepEqual(afterFailure?.sentTopics, sentTopics);
+          assert.equal(afterFailure?.round, 2);
+        } finally {
+          fault.mock.restore();
+        }
+      }
+      assert.equal((await post(desk.url, "api/send", {})).status, 200);
+      const next = {
+        round: 2,
+        topics: {
+          settled: { title: "One revised again", body: "Try three times." },
+          pending: { title: "Two revised", body: "Discard the draft." },
+          new: { title: "Four", body: "New topic." },
+        },
+      };
+      assert.deepEqual((await getState(desk.url)).sentTopics, next);
+      assert.deepEqual((await loadLatestReview(root, st.session))?.sentTopics, next);
+      assert.equal((await post(desk.url, "api/reset", {})).status, 200);
+      assert.equal((await getState(desk.url)).sentTopics, undefined);
+      assert.equal((await loadLatestReview(root, st.session))?.sentTopics, undefined);
+    } finally {
+      await new Promise<void>((resolve) => desk.server.close(() => resolve()));
+    }
   });
 });

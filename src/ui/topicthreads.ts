@@ -57,6 +57,7 @@ import {
   replaceReplyPick,
   selectedOption,
 } from "./topics-options-derive";
+import { readBodyOptions } from "./topic-changes-dom";
 import { parseTopicBody } from "./topics-body-derive";
 
 // The threads on a topic's parts (ReviewState.topicThreads): the gutter button, ⇧ click and the
@@ -93,19 +94,27 @@ function stopsHere(): string[] {
 
 // Draw what makes the open topic's page commentable, once renderTopicPage has drawn it: its parts,
 // each part's threads under it, the composer when it is open on this topic, and the bar's blockers.
-export function decorateTopicPage(host: HTMLElement, topic: GuideTopic) {
+export function decorateTopicPage(host: HTMLElement, topic: GuideTopic, previousBody?: string) {
   const page = host.querySelector<HTMLElement>(".topic-page");
   if (!page) return;
   const stamp = S.state.topics?.[topic.id];
   if (stamp?.options) {
     const selected = selectedOption(stamp.options, threads(), topic.id);
-    page.querySelector(`.topic-body pre[data-line="${stamp.optionsLine}"]`)?.replaceWith(
+    const fence = page.querySelector(`.topic-body pre[data-line="${stamp.optionsLine}"]`);
+    const previous =
+      previousBody !== undefined &&
+      previousBody !== topic.body &&
+      !fence?.hasAttribute("data-topic-added")
+        ? readBodyOptions(previousBody)?.options
+        : undefined;
+    fence?.replaceWith(
       optionsList(
         page.ownerDocument,
         stamp.options,
         selected,
         threads().some((t) => isPick(t, topic.id)),
         (index) => pickOption(index),
+        previous,
       ),
     );
   }

@@ -92,6 +92,7 @@ export function adoptDeskStatus<T>(payload: T & Partial<DeskStatus>): T {
 function stateRevision(
   payload: Pick<PollPayload, "ui" | "baseDiffHash" | "guide" | "topicRevision"> &
     Partial<DeskStatus>,
+  sentTopicsRound: number | undefined,
 ): string {
   return JSON.stringify([
     payload.uiProxy ?? null,
@@ -101,6 +102,7 @@ function stateRevision(
     payload.baseDiffHash,
     payload.guide ?? null,
     payload.topicRevision ?? null,
+    sentTopicsRound ?? null,
   ]);
 }
 
@@ -136,7 +138,7 @@ async function pollOnce() {
       if (superseded()) return;
       adoptedPoll = sequence;
       lite = adoptDeskStatus(payload);
-      const revision = stateRevision(payload);
+      const revision = stateRevision(payload, payload.sentTopicsRound);
       if (revision !== latestPoll?.revision) fullStateRequest = undefined;
       latestPoll = { revision, lite };
       // Activity/presence changes alone don't warrant a render — patch the
@@ -153,8 +155,9 @@ async function pollOnce() {
   const diffChanged = lite.baseDiffHash !== S.lastBaseDiffHash;
   const guideChanged = JSON.stringify(lite.guide ?? null) !== JSON.stringify(S.state.guide ?? null);
   const topicsChanged = lite.topicRevision !== S.state.topicRevision;
+  const snapshotChanged = lite.sentTopicsRound !== S.state.sentTopics?.round;
   let server: ReviewState | undefined;
-  if (diffChanged || guideChanged || topicsChanged) {
+  if (diffChanged || guideChanged || topicsChanged || snapshotChanged) {
     // The reload branch replaces S.state wholesale and re-renders, which would clobber local
     // decisions/comments not yet persisted and rebuild the diff DOM out from under an open
     // composer (losing in-progress typing). Defer while a save is busy (in flight, queued, or
@@ -175,7 +178,7 @@ async function pollOnce() {
       if (
         fullStateRequest !== request ||
         latestPoll!.revision !== request.revision ||
-        stateRevision(payload) !== request.revision ||
+        stateRevision(payload, payload.sentTopics?.round) !== request.revision ||
         S.state !== state ||
         // A save already in flight can confirm a newer review while this guide is in transit.
         (!diffChanged &&
@@ -261,6 +264,7 @@ async function pollOnce() {
     S.state.guide = server.guide;
     S.state.topics = server.topics;
     S.state.topicRevision = server.topicRevision;
+    S.state.sentTopics = server.sentTopics;
     S.state.coverage = server.coverage;
     // The new guide moved topic threads onto its parts and dropped some, none of it the reviewer's:
     // the confirmed copy takes the desk's, and the tab too, with any agent reply since and what the
@@ -280,10 +284,10 @@ async function pollOnce() {
     toast("Guide updated");
   }
   // A Send from another tab starts the next round: what is settled from then on is settled in it.
-  if ((lite.round ?? 1) !== (S.state.round ?? 1)) {
-    S.state.round = lite.round;
-    if (S.view === "topics") renderTopics();
-  }
+  const roundChanged = (lite.round ?? 1) !== (S.state.round ?? 1);
+  if (snapshotChanged && server) S.state.sentTopics = server.sentTopics;
+  if (roundChanged) S.state.round = lite.round;
+  if ((roundChanged || (snapshotChanged && server)) && S.view === "topics") renderTopics();
   // A branch switch can leave the diff unchanged too (`git checkout -b` keeps the working tree), so
   // the names the header and tab title show ride the lite poll.
   if (lite.project !== S.state.project || lite.branch !== S.state.branch) {
