@@ -75,8 +75,8 @@ function keyFor(el: Element) {
   return el.outerHTML.replace(/<[^>]+>/g, (tag) => tag.replace(/ data-line="\d+"/g, ""));
 }
 
-// Align prose across formatting nodes. Links and hard breaks delimit runs so deleted
-// wording can never become part of a current link's label or click target.
+// Align prose across formatting nodes. Other inline elements delimit runs, preserving
+// current links and footnote references while the surrounding text changes.
 function proseParts(el: Element) {
   const parts: { nodes: Text[]; boundary?: Element }[] = [];
   let nodes: Text[] = [];
@@ -86,10 +86,10 @@ function proseParts(el: Element) {
         nodes.push(child as Text);
       } else if (child.nodeType === 1) {
         const inline = child as Element;
-        if (inline.matches("a, br")) {
+        if (!INLINE.test(inline.tagName)) {
           parts.push({ nodes, boundary: inline });
           nodes = [];
-        } else if (!INLINE.test(inline.tagName) || !walk(inline)) return false;
+        } else if (!walk(inline)) return false;
       } else return false;
     }
     return true;
@@ -102,7 +102,8 @@ function proseParts(el: Element) {
 function sameBoundary(old?: Element, now?: Element) {
   if (!old || !now) return old === now;
   if (old.tagName !== "A" || now.tagName !== "A") return old.outerHTML === now.outerHTML;
-  const attrs = (el: Element) => el.getAttributeNames().filter((name) => name !== "href");
+  const attrs = (el: Element) =>
+    el.getAttributeNames().filter((name) => name !== "href" && name !== "title");
   const names = attrs(old);
   return (
     old.innerHTML === now.innerHTML &&
@@ -152,11 +153,11 @@ function projectChanges(
   nodes.forEach((node, i) => node.replaceWith(fragments[i]!));
 }
 
-function markDestination(link: Element, before: string, after: string) {
+function markLinkEdit(link: Element, label: string, before: string, after: string) {
   const doc = link.ownerDocument;
   const change = markHistorical(doc.createElement("span"));
   change.className = "topic-link-change";
-  change.append("Link destination ", run(doc, "del", before), " ", run(doc, "ins", after));
+  change.append(label, " ", run(doc, "del", before), " ", run(doc, "ins", after));
   link.after(change);
 }
 
@@ -177,10 +178,17 @@ function markProse(before: Element, after: Element, budget: { left: number }) {
       if (!diff) return;
       apply.push(() => projectChanges(after, part, diff));
     }
-    const oldHref = previous.boundary?.getAttribute("href");
-    const href = part.boundary?.getAttribute("href");
-    if (oldHref !== href)
-      apply.push(() => markDestination(part.boundary!, oldHref ?? "", href ?? ""));
+    if (part.boundary?.tagName === "A") {
+      const link = part.boundary;
+      for (const attr of ["href", "title"]) {
+        const prior = previous.boundary!.getAttribute(attr) ?? "";
+        const value = link.getAttribute(attr) ?? "";
+        if (prior !== value)
+          apply.push(() =>
+            markLinkEdit(link, attr === "href" ? "Link destination" : "Link title", prior, value),
+          );
+      }
+    }
   }
   for (const mark of apply) mark();
   return apply.length ? "marked" : "source";
@@ -268,7 +276,7 @@ function blockSources(body: string, blocks: Block[]) {
       end = start;
     }
   }
-  return sources;
+  return { sources, prefix: sources.size || !blocks.length ? lines.slice(0, end).join("\n") : "" };
 }
 
 // Compare two whole sanitized Markdown documents, then decorate only the live nodes. In
@@ -290,9 +298,10 @@ export function markBodyChanges(
   const sourceA = blockSources(before, a);
   const sourceB = blockSources(after, b);
   const sourceChanges: Array<[string, string]> = [];
+  if (sourceA.prefix !== sourceB.prefix) sourceChanges.push([sourceA.prefix, sourceB.prefix]);
   const noteSource = (old: Block, now: Block) => {
-    const prior = sourceA.get(old);
-    const current = sourceB.get(now);
+    const prior = sourceA.sources.get(old);
+    const current = sourceB.sources.get(now);
     if (prior !== undefined && current !== undefined && prior !== current)
       sourceChanges.push([prior, current]);
   };

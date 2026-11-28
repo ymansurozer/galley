@@ -2192,7 +2192,7 @@ export const REVIEW_QUEUE_FILE = "undelivered-reviews.queue";
 // Startup and Send recovery agree on what counts as a valid queue. Only an absent
 // file is equivalent to a desk whose queue has never been written.
 export async function readReviewQueue(file: string) {
-  type Queue = { reviews: Extract<AwaitEvent, { kind: "review" }>[]; lastSendId?: string };
+  type Queue = { reviews: Extract<AwaitEvent, { kind: "review" }>[]; lastSendId?: unknown };
   const raw = await fs.readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return;
     throw error;
@@ -2203,8 +2203,7 @@ export async function readReviewQueue(file: string) {
     !Array.isArray(queue?.reviews) ||
     queue.reviews.some(
       (ev) => !ev || ev.kind !== "review" || !ev.result || typeof ev.result !== "object",
-    ) ||
-    (queue.lastSendId !== undefined && typeof queue.lastSendId !== "string")
+    )
   )
     throw new Error("invalid undelivered reviews");
   return queue;
@@ -2236,6 +2235,8 @@ export async function loadLatestReview(root: string, session: string) {
     if (pendingSend) {
       // Propagate indeterminate reads before startup can overwrite the staged transaction.
       const queue = await readReviewQueue(path.join(dir, REVIEW_QUEUE_FILE));
+      if (queue?.lastSendId !== undefined && typeof queue.lastSendId !== "string")
+        throw new Error("invalid Send marker");
       if (queue?.lastSendId === pendingSend.id) {
         state.round = pendingSend.round;
         state.sentTopics = pendingSend.sentTopics;

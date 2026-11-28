@@ -3486,6 +3486,28 @@ test("a Send whose tab is gone before its answer still reaches the waiting agent
   });
 });
 
+test("a finalized desk retains queued reviews when only the optional Send marker is malformed", async () => {
+  await withServer(async (first, root, st) => {
+    await post(first.url, "api/send", { overallNote: "first" });
+    await new Promise<void>((resolve) => first.server.close(() => resolve()));
+    const file = path.join(await reviewDir(root, st.session), "undelivered-reviews.queue");
+    const queue = JSON.parse(await readFile(file, "utf8"));
+    await writeFile(file, JSON.stringify({ ...queue, lastSendId: 47 }));
+    const next = await startServer({ state: st, open: false });
+    try {
+      assert.equal((await getState(next.url)).queuedReviews, 1);
+      assert.equal((await post(next.url, "api/send", { overallNote: "second" })).status, 200);
+      const saved = JSON.parse(await readFile(file, "utf8"));
+      assert.deepEqual(
+        saved.reviews.map((ev: { result: ReviewResult }) => ev.result.overallNote),
+        ["first", "second"],
+      );
+    } finally {
+      next.server.close();
+    }
+  });
+});
+
 test("an unreadable review queue logs once and starts empty; it cannot be loaded as review state", async (t) => {
   await withServer(async (first, root, st) => {
     await new Promise<void>((resolve) => first.server.close(() => resolve()));

@@ -315,3 +315,48 @@ test("a syntax-only edit gets its own source excerpt beside a separate visible e
   assert.doesNotMatch(source.textContent ?? "", /Retry/);
   assert.equal(host.querySelectorAll("details pre").length, 1);
 });
+
+test("an unchanged footnote stays live beside a changed word", async () => {
+  const { host, md } = fixture();
+  const before = "Before continuing, retry once.[^n]\n\n[^n]: Policy note.";
+  await renderTopicBody(host, before.replace("once", "twice"), md, undefined, before);
+  assert.equal(host.querySelectorAll("sup a").length, 1);
+  assert.equal(host.querySelector("p del")?.textContent, "once");
+  assert.equal(host.querySelector("p ins")?.textContent, "twice");
+});
+
+test("source changes include the reference definitions before the first paragraph", async () => {
+  const { host, md } = fixture();
+  await renderTopicBody(
+    host,
+    "[ref]: /next\n\nShip __fast__ today.",
+    md,
+    undefined,
+    "[ref]: /prior\n\nShip **fast** today.",
+  );
+  const source = host.querySelector("details")!;
+  assert.match(source.textContent ?? "", /prior/);
+  assert.match(source.textContent ?? "", /next/);
+  assert.match(source.textContent ?? "", /fast/);
+});
+
+test("a changed link title and destination are both readable next to the live link", async () => {
+  const { host, md } = fixture();
+  await renderTopicBody(
+    host,
+    'See [plan](/new "New plan").',
+    md,
+    undefined,
+    'See [plan](/old "Old plan").',
+  );
+  assert.equal(host.querySelectorAll("p").length, 1);
+  assert.equal(host.querySelector("a")?.getAttribute("href"), "/new");
+  assert.deepEqual([...host.querySelectorAll("del")].map((el) => el.textContent).sort(), [
+    "/old",
+    "Old plan",
+  ]);
+  assert.deepEqual([...host.querySelectorAll("ins")].map((el) => el.textContent).sort(), [
+    "/new",
+    "New plan",
+  ]);
+});

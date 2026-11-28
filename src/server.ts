@@ -499,7 +499,8 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
     const saved = await readReviewQueue(pendingFile);
     if (saved) {
       undelivered = saved.reviews;
-      lastSendId = saved.lastSendId;
+      // A finalized review needs only the events. A damaged optional marker cannot erase them.
+      if (typeof saved.lastSendId === "string") lastSendId = saved.lastSendId;
     }
   } catch (error) {
     console.error(
