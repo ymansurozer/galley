@@ -361,7 +361,8 @@
 
 @media (max-width: 760px) {
   .topic-page {
-    padding: 18px 16px 120px;
+    /* Leave room for the comment button beside each part, including on touch screens. */
+    padding: 18px 16px 120px 32px;
   }
 }
 
