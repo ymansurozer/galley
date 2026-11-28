@@ -71,6 +71,7 @@ export const S: Store = Alpine.reactive<Store>({
   sendFinishing: false,
   sending: false,
   sendFailed: false,
+  sendStale: false,
   reach: null,
   overviewOpen: false,
   sidebarTab: "tree",
@@ -461,19 +462,27 @@ async function postChanges(
 ) {
   outgoing.add(out);
   try {
-    const reply = await postToDesk(path, { ...out.body, ...extra });
+    const reply = await postToDesk<Partial<SaveAnswer> & { code?: string }>(path, {
+      ...out.body,
+      ...extra,
+    });
     if (reply?.ok && reply.answer && landedIf(reply.answer)) {
       settle(out);
       landed(out, reply.answer);
-    } else keepDoubtful(out.sent);
+    } else if (reply?.answer?.code !== "STALE_TOPIC_SEND") keepDoubtful(out.sent);
     return reply;
   } finally {
     outgoing.delete(out);
   }
 }
 // Send takes the same changes as a save, with the note, and always posts (send.ts).
-export const postSend = (overallNote: string) =>
-  postChanges(dispatch(), "/api/send", { overallNote }, (answer) => answer.sent === true);
+export const postSend = (overallNote: string, confirmedTopicRevision: number | null) =>
+  postChanges(
+    dispatch(),
+    "/api/send",
+    { overallNote, confirmedTopicRevision },
+    (answer) => answer.sent === true,
+  );
 // A reset of the whole review is out (decisions.ts, resetWholeReview): a save due meanwhile waits
 // until the tab has taken its answer, then works out its changes from the review the reset left.
 let resetOut: Promise<void> | undefined;

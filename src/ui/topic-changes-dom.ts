@@ -106,7 +106,6 @@ function sameBoundary(old?: Element, now?: Element) {
     el.getAttributeNames().filter((name) => name !== "href" && name !== "title");
   const names = attrs(old);
   return (
-    old.innerHTML === now.innerHTML &&
     names.length === attrs(now).length &&
     names.every((name) => old.getAttribute(name) === now.getAttribute(name))
   );
@@ -161,27 +160,37 @@ function markLinkEdit(link: Element, label: string, before: string, after: strin
   link.after(change);
 }
 
-function markProse(before: Element, after: Element, budget: { left: number }) {
-  if (before.tagName !== after.tagName || !PROSE.test(after.tagName)) return;
-  if (before.outerHTML.length + after.outerHTML.length > INLINE_CHARS) return;
+function planProse(
+  before: Element,
+  after: Element,
+  budget: { left: number },
+  apply: Array<() => void>,
+) {
   const old = proseParts(before);
   const current = proseParts(after);
-  if (!old || !current || old.length !== current.length) return;
-  const apply: Array<() => void> = [];
+  if (!old || !current || old.length !== current.length) return false;
   for (const [i, part] of current.entries()) {
     const previous = old[i]!;
-    if (!sameBoundary(previous.boundary, part.boundary)) return;
+    if (!sameBoundary(previous.boundary, part.boundary)) return false;
     const oldText = previous.nodes.map((node) => node.data).join("");
     const newText = part.nodes.map((node) => node.data).join("");
     if (oldText !== newText) {
       const diff = wordChanges(after.ownerDocument, oldText, newText, budget);
-      if (!diff) return;
+      if (!diff) return false;
       apply.push(() => projectChanges(after, part, diff));
     }
     if (part.boundary?.tagName === "A") {
       const link = part.boundary;
-      for (const attr of ["href", "title"]) {
-        const prior = previous.boundary!.getAttribute(attr) ?? "";
+      const priorLink = previous.boundary!;
+      if (priorLink.innerHTML !== link.innerHTML) {
+        const label = link.textContent ?? "";
+        const planned = apply.length;
+        if (!planProse(priorLink, link, budget, apply)) return false;
+        // Deleted label text reads inline but never contributes to the live link name.
+        if (apply.length > planned) apply.push(() => link.setAttribute("aria-label", label));
+      }
+      for (const attr of ["title", "href"]) {
+        const prior = priorLink.getAttribute(attr) ?? "";
         const value = link.getAttribute(attr) ?? "";
         if (prior !== value)
           apply.push(() =>
@@ -190,6 +199,14 @@ function markProse(before: Element, after: Element, budget: { left: number }) {
       }
     }
   }
+  return true;
+}
+
+function markProse(before: Element, after: Element, budget: { left: number }) {
+  if (before.tagName !== after.tagName || !PROSE.test(after.tagName)) return;
+  if (before.outerHTML.length + after.outerHTML.length > INLINE_CHARS) return;
+  const apply: Array<() => void> = [];
+  if (!planProse(before, after, budget, apply)) return;
   for (const mark of apply) mark();
   return apply.length ? "marked" : "source";
 }

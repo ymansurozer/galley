@@ -315,6 +315,7 @@ export interface Store {
   // The last confirmed Send did not reach the desk, or the desk answered with an error: the dialog
   // stays open with the note and says the review was not sent.
   sendFailed: boolean;
+  sendStale: boolean;
   // The banner under the top bar while the desk can't take the tab's changes (reach.ts).
   reach: Reach;
   // Guided review: when true (and a guide is attached) the center shows the Overview page
@@ -434,7 +435,7 @@ export interface Store {
   ask?: () => void;
   requestChange?: () => void;
   reset?: () => Promise<void>;
-  send?: (overallNote?: string) => Promise<boolean>;
+  send?: (overallNote?: string, confirmedRevision?: number | null) => Promise<boolean | "stale">;
   // Keyboard navigation (keys.ts): file stepping in either mode, confirm-dialog answers, and the
   // grouped binding list the help overlay renders.
   nextFile?: () => void;

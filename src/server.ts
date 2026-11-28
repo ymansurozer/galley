@@ -950,6 +950,19 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
       if (req.method === "POST" && url.pathname === "/api/send") {
         return await serialize(async () => {
           const body = JSON.parse(await readBody(req));
+          // A reload and Send share this lock. Refuse an old receipt before merging any
+          // review edits, pruning screenshots or writing either Send artifact.
+          if (
+            body.confirmedTopicRevision !== undefined &&
+            body.confirmedTopicRevision !== (state.topicRevision ?? null)
+          )
+            return fail(
+              res,
+              409,
+              "STALE_TOPIC_SEND",
+              "The topics changed after this Send receipt opened.",
+              "Review the updated topics and confirm Send again.",
+            );
           // overallNote is an ephemeral, per-Send instruction threaded straight into the result —
           // mergeReviewerSave never copies it onto `state`, so it is never persisted.
           const overallNote = typeof body.overallNote === "string" ? body.overallNote.trim() : "";

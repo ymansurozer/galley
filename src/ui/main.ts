@@ -32,7 +32,7 @@ import { toggleSkimGroup } from "./skim";
 import { resetFolds } from "./fold";
 import { render, deferRender } from "./render";
 import { cur, prefetchContents } from "./contents";
-import { send, sendCancel, sendConfirm } from "./send";
+import { prepareSendReceipt, send, sendCancel, sendConfirm } from "./send";
 import { deskReachMessage, deskRestartCommand, installReach } from "./reach";
 import { adoptDeskStatus, pollState } from "./poll";
 import { defaultFileView, isMarkdownPath } from "./mdfile";
@@ -443,8 +443,7 @@ const openSendModal = (msg: string, lanes: Store["sendLanes"], notSent = "") => 
     ? [topicsSendLine(topics.done, topics.total), ...(lanes ? topicParts() : [])].join(" · ")
     : "";
   S.sendLanes = lanes;
-  S.sendNote = "";
-  S.sendFailed = false;
+  prepareSendReceipt();
   S.sendOpen = true;
   setTimeout(() => $("sendNote")?.focus(), 0); // after Alpine shows it (mirrors the composer)
 };

@@ -531,7 +531,12 @@ export type ReviewerDelta = {
   seen: SaveStamp;
 };
 // Send's body (/api/send): the same, with the reviewer's one-time note.
-export type SendBody = ReviewerDelta & { overallNote: string };
+export type SendBody = ReviewerDelta & {
+  overallNote: string;
+  // Topic revision shown by the confirmed receipt. Null means there was no revision.
+  // Older tabs omit it.
+  confirmedTopicRevision?: number | null;
+};
 
 // Transient desk-liveness fields injected into the /api/state response alongside
 // ReviewState. Deliberately NOT on ReviewState: anything on state is persisted by

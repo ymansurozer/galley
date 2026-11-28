@@ -15,8 +15,25 @@ import { renderTopics } from "./topics";
 const SHOTS_WAIT_MS = 15_000;
 let sendWait = 0;
 let dialog = 0;
+let receiptRevision: number | null = null;
+let retainedNote: string | undefined;
+const topicRevision = () => S.state?.topicRevision ?? null;
+
+// The receipt describes the state on which it opened. Even if a poll redraws the
+// topic behind it, a confirmation must still refer to that receipt.
+export function prepareSendReceipt() {
+  receiptRevision = topicRevision();
+  S.sendNote = retainedNote ?? "";
+  retainedNote = undefined;
+  S.sendFailed = S.sendStale = false;
+}
 export async function sendConfirm() {
-  if (S.sendFinishing || S.sending) return;
+  if (S.sendFinishing || S.sending || S.sendStale) return;
+  const confirmedRevision = receiptRevision;
+  if (confirmedRevision !== topicRevision()) {
+    S.sendStale = true;
+    return;
+  }
   const sentFrom = dialog;
   const note = S.sendNote.trim();
   if (screenshotsInFlight()) {
@@ -26,17 +43,24 @@ export async function sendConfirm() {
     // Cancelled while it waited, and maybe confirmed again since.
     if (wait !== sendWait || !S.sendFinishing) return;
     S.sendFinishing = false;
+    if (confirmedRevision !== topicRevision()) {
+      S.sendStale = true;
+      return;
+    }
   }
   S.sendFailed = false;
   S.sending = true;
-  const sent = await S.send?.(note);
-  if (sentFrom !== dialog) return toast(sent ? "Review sent" : "Could not send review");
+  const sent = await S.send?.(note, confirmedRevision);
+  if (sentFrom !== dialog) return toast(sent === true ? "Review sent" : "Could not send review");
   S.sending = false;
-  if (sent) S.sendOpen = false;
+  if (sent === true) S.sendOpen = false;
+  else if (sent === "stale") S.sendStale = true;
   else S.sendFailed = true;
 }
 export function sendCancel() {
   dialog++;
+  if (S.sendStale) retainedNote = S.sendNote;
+  S.sendStale = false;
   S.sending = false;
   S.sendOpen = false;
   S.sendNote = "";
@@ -44,13 +68,17 @@ export function sendCancel() {
   S.sendFailed = false;
 }
 
-// Resolves to whether the desk took the review.
-export async function send(overallNote = ""): Promise<boolean> {
+// A stale receipt needs a new confirmation. Other outcomes tell whether the desk took the review.
+export async function send(
+  overallNote = "",
+  confirmedRevision = topicRevision(),
+): Promise<boolean | "stale"> {
   // The same changes a save carries, since the desk's confirmed copy (store.ts): the server merges
   // them and builds the result from its own authoritative state. overallNote is a one-time
   // instruction for the whole review; the server reads it off the body and never persists it (see
   // /api/send).
-  const reply = await postSend(overallNote);
+  const reply = await postSend(overallNote, confirmedRevision);
+  if (reply?.answer?.code === "STALE_TOPIC_SEND") return "stale";
   if (!reply?.ok || !reply.answer?.sent) return false;
   noteUnplaced(reply.answer);
   S.awaitingAgent = true;

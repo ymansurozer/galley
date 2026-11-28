@@ -18,7 +18,7 @@ import type { ReviewComment } from "../types.js";
 const bundle = build({
   stdin: {
     contents:
-      'import {S,saver,persist,persistSoon,confirmDesk} from "./store"; import {pollState,adoptDeskStatus} from "./poll"; import {deleteComment,turnComment} from "./comments"; import {acceptChange,resetWholeReview} from "./decisions"; import {submitUiComposer,placedInApp} from "./uilane"; import {renderMarkdown} from "./markdown"; import {askComment} from "./comments"; import {approveFile} from "./decisions"; import {installCloseWarning,deskReachMessage,deskRestartCommand} from "./reach"; import {send,sendCancel,sendConfirm} from "./send"; window.h={S,saver,persist,persistSoon,confirmDesk,pollState,adoptDeskStatus,deleteComment,turnComment,acceptChange,resetWholeReview,submitUiComposer,placedInApp,renderMarkdown,askComment,approveFile,installCloseWarning,deskReachMessage,deskRestartCommand,send,sendCancel,sendConfirm};',
+      'import {S,saver,persist,persistSoon,confirmDesk} from "./store"; import {pollState,adoptDeskStatus} from "./poll"; import {deleteComment,turnComment} from "./comments"; import {acceptChange,resetWholeReview} from "./decisions"; import {submitUiComposer,placedInApp} from "./uilane"; import {renderMarkdown} from "./markdown"; import {askComment} from "./comments"; import {approveFile} from "./decisions"; import {installCloseWarning,deskReachMessage,deskRestartCommand} from "./reach"; import {prepareSendReceipt,send,sendCancel,sendConfirm} from "./send"; window.h={S,saver,persist,persistSoon,confirmDesk,pollState,adoptDeskStatus,deleteComment,turnComment,acceptChange,resetWholeReview,submitUiComposer,placedInApp,renderMarkdown,askComment,approveFile,installCloseWarning,deskReachMessage,deskRestartCommand,prepareSendReceipt,send,sendCancel,sendConfirm};',
     resolveDir: fileURLToPath(new URL(".", import.meta.url)),
   },
   bundle: true,
@@ -824,6 +824,30 @@ for (const failure of ["down", "failing"] as const) {
     assert.equal(f.saves.at(-1).overallNote, "Ship it after the rename");
   });
 }
+
+test("a receipt opened before a topic update requires a new confirmation and keeps the note", async (t) => {
+  const f = await outageFixture(t);
+  f.S.send = f.h.send;
+  f.S.state.topicRevision = 2;
+  f.h.prepareSendReceipt();
+  f.S.sendOpen = true;
+  f.S.sendNote = "  Keep this note  ";
+  f.S.state.topicRevision = 3;
+  await f.h.sendConfirm();
+  assert.equal(f.saves.length, 0);
+  assert.equal(f.S.sendOpen, true);
+  assert.equal(f.S.sendStale, true);
+
+  f.h.sendCancel();
+  f.h.prepareSendReceipt();
+  f.S.sendOpen = true;
+  assert.equal(f.S.sendNote, "  Keep this note  ");
+  assert.equal(f.S.sendStale, false);
+  await f.h.sendConfirm();
+  assert.equal(f.S.sendOpen, false);
+  assert.equal(f.saves.at(-1).confirmedTopicRevision, 3);
+  assert.equal(f.saves.at(-1).overallNote, "Keep this note");
+});
 
 test("an Ask whose save has not landed is marked undelivered and returns", async (t) => {
   const f = await outageFixture(t);

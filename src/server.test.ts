@@ -3892,9 +3892,27 @@ test("successful Sends persist all live topic text through guide replacement and
       200,
     );
     assert.deepEqual((await getState(url)).sentTopics, sentTopics);
+    const receiptRevision = st.topicRevision;
     await reload(intermediate);
     await reload(latest);
     assert.deepEqual((await getState(url)).sentTopics, sentTopics);
+    const directory = await reviewDir(root, st.session);
+    const files = [st.persistFile!, `${st.id}-result.json`, "undelivered-reviews.queue"];
+    const disk = await Promise.all(
+      files.map((file) => readFile(path.join(directory, file), "utf8")),
+    );
+    const refused = await post(url, "api/send", {
+      confirmedTopicRevision: receiptRevision,
+      overallNote: "Review these changes",
+    });
+    assert.equal(refused.status, 409);
+    assert.equal((await refused.json()).code, "STALE_TOPIC_SEND");
+    assert.equal((await getState(url)).round, 2);
+    assert.deepEqual((await getState(url)).sentTopics, sentTopics);
+    assert.deepEqual(
+      await Promise.all(files.map((file) => readFile(path.join(directory, file), "utf8"))),
+      disk,
+    );
     await close();
     const saved = await loadLatestReview(root, st.session);
     const base = await buildReviewState(root, { session: st.session });
