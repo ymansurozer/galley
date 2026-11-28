@@ -875,8 +875,9 @@ function writeTopicStamps(
   review.topics = stamps;
 }
 
-// Coverage is server-owned. Span skims travel with content on retained guides, just as topic
-// spans do; whole-file/folder skims claim their current units. Topics always win an overlap.
+// The Overview reads its coverage totals from the desk. Span skims follow the same content
+// as topic spans on retained guides. File and folder skims claim their current units, with
+// topics taking precedence wherever they overlap.
 export function stampCoverage(
   review: Pick<ReviewState, "files" | "changes" | "topics" | "coverage">,
   guide: Guide | undefined,
