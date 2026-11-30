@@ -5,7 +5,7 @@ Galley is a review desk. The reviewer's work lives in a browser tab and on the d
 ## Severity
 
 - **P1**: loses, reverts, or silently changes something the reviewer owns, or lets a stale tab do so.
-- **P2**: a lane that one summing surface counts and another leaves out, a contract-hygiene miss from the list below, or a hand-written algorithm that a suitable library already covers.
+- **P2**: a lane that one summing surface counts and another leaves out, a contract-hygiene miss from the list below, or a hand-written algorithm covered by a suitable existing dependency.
 
 A defect that was already there stays pre-existing, even when the diff touches its line. If the diff adds a lane, though, a surface that leaves that lane out is this diff's finding.
 
@@ -47,7 +47,7 @@ A surface that leaves the lane out is a finding, even when the diff never touche
 
 ### A library before a hand-written algorithm (P2)
 
-When a diff adds code for a general-purpose algorithm, such as diffing, parsing, date math, or fuzzy matching, check `package.json` and `pnpm-lock.yaml` for a library that already does it. Judge whether it is suitable: it covers what the code needs, runs in that compilation world, and costs an acceptable amount of bundle size. If one is, report the hand-written code, name the library and the line that lists it, and ask for it to be used. A package that is only transitive must also be declared as a direct dependency in `package.json`.
+When a diff adds a general-purpose algorithm such as diffing, parsing a standard format, date math, or fuzzy matching, check `package.json` and `pnpm-lock.yaml` for an existing library. For runtime code, look for packages already reachable from `dependencies`. Check that the API covers the required behavior, works in the target compilation world, and has an acceptable bundle cost. When a library fits, cite the manifest or lockfile entry and name the matching API. Ask the author to use it and to declare the package directly in `package.json` if it is only transitive.
 
 ### Contract hygiene (P2)
 
