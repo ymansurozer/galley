@@ -5,7 +5,7 @@ Galley is a review desk. The reviewer's work lives in a browser tab and on the d
 ## Severity
 
 - **P1**: loses, reverts, or silently changes something the reviewer owns, or lets a stale tab do so.
-- **P2**: a lane that one summing surface counts and another leaves out, or a contract-hygiene miss from the list below.
+- **P2**: a lane that one summing surface counts and another leaves out, a contract-hygiene miss from the list below, or a hand-written algorithm that a suitable library already covers.
 
 A defect that was already there stays pre-existing, even when the diff touches its line. If the diff adds a lane, though, a surface that leaves that lane out is this diff's finding.
 
@@ -44,6 +44,10 @@ The lanes are Code, App (UI), topics, and the Overview. A change that adds a lan
 - The contract in `src/spec.ts` (`galley spec`), and `scripts/smoke.mjs`.
 
 A surface that leaves the lane out is a finding, even when the diff never touched that surface.
+
+### A library before a hand-written algorithm (P2)
+
+When a diff adds code for a general-purpose algorithm, such as diffing, parsing, date math, or fuzzy matching, check `package.json` and `pnpm-lock.yaml` for a library that already does it. Judge whether it is suitable: it covers what the code needs, runs in that compilation world, and costs an acceptable amount of bundle size. If one is, report the hand-written code, name the library and the line that lists it, and ask for it to be used. A package that is only transitive must also be declared as a direct dependency in `package.json`.
 
 ### Contract hygiene (P2)
 
