@@ -175,3 +175,15 @@ test("decisionsProgress: with no unskimmed lines it counts topics", () => {
     { pct: 25, tail: 0 },
   );
 });
+
+test("decisionsProgress: a stamp from an older desk without blockLines weighs nothing", () => {
+  const review = decisionsReview({ a: 1, c: 1 });
+  // An older desk's stamp for a: blocks and lines, but no per-block counts.
+  const { blockLines: _, ...older } = review.topics!.a!;
+  review.topics!.a = older as unknown as NonNullable<TopicsReview["topics"]>[string];
+  // Only c's 40 lines count. a still covers k1 and k2, at no weight, so b's tail is k3 alone.
+  assert.deepEqual(decisionsProgress(decisionStages(), review, COVERAGE, "b"), {
+    pct: 40,
+    tail: 30,
+  });
+});

@@ -1,7 +1,7 @@
 /* ── Decisions mode (topics.ts): the guide's topics, a page each ──
    Decisions takes the centre and the sidebar's lists. Code's diff, its file lists and their switch
    step aside; the Overview row and Change requests stay above the topics. Review progress stays,
-   and counts topics (progress.ts). */
+   and counts the unskimmed lines under settled topics (progress.ts). */
 .app.view-topics :is(.diff-area, .side-switch, .tree-title, #files, #walk, .rail-tab) {
   display: none !important;
 }

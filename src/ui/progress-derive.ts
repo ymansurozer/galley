@@ -52,9 +52,13 @@ export function decisionsProgress(
   const add = (id: string, claim: boolean) => {
     const stamp = review.topics?.[id];
     let n = 0;
+    // A desk still running older code sends stamps without blockLines to a tab that loaded newer
+    // ui.js (a package upgraded, or `pnpm dev` rebuilding the UI under a live desk). Read its
+    // blocks as weighing nothing rather than throw on every render.
+    const weights = stamp?.blockLines ?? [];
     stamp?.blocks.forEach((key, i) => {
       if (covered.has(key)) return;
-      n += stamp.blockLines[i] ?? 0;
+      n += weights[i] ?? 0;
       if (claim) covered.add(key);
     });
     return n;
