@@ -2,8 +2,7 @@ import { S, $ } from "./store";
 import { currentSlot, progressDetail } from "./guide";
 import { slotOutOfFlow } from "./steps";
 import { flowIndex } from "./changes";
-import { approvePreview, type Progress } from "./progress-derive";
-import { topicSettled, topicsDone } from "./topics-derive";
+import { approvePreview, decisionsProgress } from "./progress-derive";
 
 // Review progress lives on the top bar's bottom edge, with or without a guide: a quiet gauge with
 // the ⇧A tail ahead of its fill. Imperative rather than Alpine because the *moment* of progress is
@@ -25,7 +24,7 @@ export function refreshBaseTitle() {
 }
 
 // What the bar last drew, and what progress counted by then (lines, files, or in Decisions mode
-// topics); null until the first paint.
+// the lines under settled topics); null until the first paint.
 let shown: { pct: number; by: "lines" | "files" | "topics" } | null = null;
 let swellTimer = 0;
 const SWELL_MS = 300;
@@ -48,12 +47,11 @@ export function updateProgress() {
     document.title = baseTitle;
     return;
   }
-  const { progress, ahead, by } = S.view === "topics" ? topicsProgress() : codeProgress();
-  const { pct } = progress;
+  const { pct, tail, by } = S.view === "topics" ? topicsProgress() : codeProgress();
   document.title = pct >= 100 ? `✓ ${baseTitle}` : pct > 0 ? `(${pct}%) ${baseTitle}` : baseTitle;
   $("progressFill").style.width = `${pct}%`;
   $("progressTail").style.left = `${pct}%`;
-  $("progressTail").style.width = `${ahead?.tail ?? 0}%`;
+  $("progressTail").style.width = `${tail}%`;
   // A rise is a sign-off's moment: the bar swells while the fill glides. The first paint and a
   // switch of what progress counts by aren't moments, and a drop just glides back.
   const rose = shown?.by === by && pct > shown.pct;
@@ -77,21 +75,21 @@ function codeProgress() {
         }
       : null,
   );
-  return { progress: d.progress, ahead, by: d.byLines ? ("lines" as const) : ("files" as const) };
+  return {
+    pct: d.progress.pct,
+    tail: ahead?.tail ?? 0,
+    by: d.byLines ? ("lines" as const) : ("files" as const),
+  };
 }
 
-// Decisions mode's: the share of topics settled, and the open topic as the ⇧A tail while it is to
-// do.
+// Decisions mode's: the share of unskimmed lines under settled topics, and what settling the open
+// topic would add as the ⇧A tail (decisionsProgress).
 function topicsProgress() {
   const stages = S.state.guide?.stages ?? [];
-  const { done, total } = topicsDone(stages, S.state);
-  const progress: Progress = { done, total, pct: total ? Math.round((done / total) * 100) : 0 };
-  const open = S.topicAt !== null && !topicSettled(S.state, S.topicAt);
-  const ahead = approvePreview(
-    progress,
-    open ? { weight: 1, outOfFlow: false, state: "pending" } : null,
-  );
-  return { progress, ahead, by: "topics" as const };
+  return {
+    ...decisionsProgress(stages, S.state, S.state.coverage, S.topicAt),
+    by: "topics" as const,
+  };
 }
 
 // Whole-review numbers for the Send receipt and the completion prompt.

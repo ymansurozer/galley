@@ -65,7 +65,7 @@ const thread = (id: string, topicId: string, part: string, over: Partial<TopicTh
 const parts = (...lines: number[]) => lines.map((line) => ({ line, text: `Block at ${line}.` }));
 
 test("a topic's parts run title, Recorded, the body's blocks by the desk's lines, then the flag", () => {
-  const stamp = { blocks: [], lines: 0, coverHash: "h", bodyParts: parts(1, 3, 5) };
+  const stamp = { blocks: [], blockLines: [], lines: 0, coverHash: "h", bodyParts: parts(1, 3, 5) };
   assert.deepEqual(topicParts(topic("t1"), stamp), [
     "title",
     "recorded",
@@ -96,6 +96,7 @@ test("a topic's parts run in page order: body blocks, options and a line block's
   // Body: a paragraph (1), the lines fence (3), a paragraph (7), the options fence (9), a list item (14).
   const stamp = {
     blocks: [],
+    blockLines: [],
     lines: 0,
     coverHash: "h",
     bodyParts: parts(1, 7, 14),
@@ -146,8 +147,8 @@ test("a topic with one open change request reads change requested, offers Mark R
   // Mark Reviewed settles it with the ordinary sign-off.
   const review = {
     topics: {
-      t1: { blocks: [], lines: 1, coverHash: "H1" },
-      t2: { blocks: [], lines: 1, coverHash: "H2" },
+      t1: { blocks: [], blockLines: [], lines: 1, coverHash: "H1" },
+      t2: { blocks: [], blockLines: [], lines: 1, coverHash: "H2" },
     },
     settledTopics: { t1: { hash: "H1", round: 1 } },
   };
@@ -237,6 +238,7 @@ test("the cursor visits options where their fence sits among body blocks", () =>
   assert.deepEqual(
     topicParts(topic("t1"), {
       blocks: [],
+      blockLines: [],
       lines: 0,
       coverHash: "h",
       bodyParts: parts(1, 9),
@@ -353,7 +355,7 @@ test("Overview requests come first, named Overview, summary then the map then co
 });
 
 test("a part's quote is the desk's text of a body block, or the field the part names", () => {
-  const stamp = { blocks: [], lines: 0, coverHash: "h", bodyParts: parts(1, 3) };
+  const stamp = { blocks: [], blockLines: [], lines: 0, coverHash: "h", bodyParts: parts(1, 3) };
   const t = { ...topic("t1", "Careful"), title: "Cache it", recorded: "Kept the cache." };
   assert.equal(partQuote(t, stamp, "body:3"), "Block at 3.");
   assert.equal(partQuote(t, stamp, "title"), "Cache it");

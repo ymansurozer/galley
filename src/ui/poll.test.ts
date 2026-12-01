@@ -1732,7 +1732,7 @@ test("a new guide that cost a topic its sign-off drops it in the tab too, and ke
   const topics = Object.fromEntries(
     [1, 2, 3].map((n) => [
       `t${n}`,
-      { blocks: [], lines: 1, coverHash: `h${n}`, textHash: `w${n}` },
+      { blocks: [], blockLines: [], lines: 1, coverHash: `h${n}`, textHash: `w${n}` },
     ]),
   );
   f.S.state.topics = topics;
@@ -1772,7 +1772,7 @@ test("a new guide that cost a topic its sign-off drops it in the tab too, and ke
 
 test("a delayed merged save answer cannot restore a sign-off after wording changes and returns", async (t) => {
   const f = await fixture(t);
-  const original = { blocks: [], lines: 1, coverHash: "h", textHash: "original" };
+  const original = { blocks: [], blockLines: [], lines: 1, coverHash: "h", textHash: "original" };
   f.S.state.topics = { a: original };
   f.update({ topics: { a: original }, saveNumber: 1 }); // force a merged answer
   let release!: () => void;
@@ -1807,7 +1807,14 @@ test("a delayed merged save answer cannot restore a sign-off after wording chang
 
 test("a second tab takes the cleared warning when a topic is settled and reset", async (t) => {
   const f = await fixture(t);
-  const stamp = { blocks: [], lines: 1, coverHash: "h", textHash: "revised", changed: "text" };
+  const stamp = {
+    blocks: [],
+    blockLines: [],
+    lines: 1,
+    coverHash: "h",
+    textHash: "revised",
+    changed: "text",
+  };
   f.S.state.topics = { a: stamp };
   f.update({ topics: { a: { ...stamp } }, settledTopics: {} });
   f.confirm();
@@ -1826,7 +1833,7 @@ test("a second tab takes the cleared warning when a topic is settled and reset",
 
 test("a guide snapshot overtaken by a merged save cannot undo a topic reset", async (t) => {
   const f = await fixture(t);
-  const original = { blocks: [], lines: 1, coverHash: "h", textHash: "original" };
+  const original = { blocks: [], blockLines: [], lines: 1, coverHash: "h", textHash: "original" };
   f.S.state.topics = { a: original };
   let release!: () => void;
   f.desk.holdSave = new Promise<void>((resolve) => (release = resolve));
@@ -1862,7 +1869,7 @@ test("a guide snapshot overtaken by a merged save cannot undo a topic reset", as
 
 test("an overview-only reload preserves a re-settlement queued behind a reset", async (t) => {
   const f = await fixture(t);
-  const stamp = { blocks: [], lines: 1, coverHash: "h", textHash: "original" };
+  const stamp = { blocks: [], blockLines: [], lines: 1, coverHash: "h", textHash: "original" };
   const original = { hash: "h", textHash: "original", round: 1, settlementId: "first" };
   f.S.state.topics = { a: stamp };
   f.S.state.settledTopics = { a: original };
@@ -1895,7 +1902,7 @@ test("an overview-only reload preserves a re-settlement queued behind a reset", 
 
 test("a wording round trip between polls invalidates a delayed settlement acknowledgement", async (t) => {
   const f = await fixture(t);
-  const original = { blocks: [], lines: 1, coverHash: "h", textHash: "original" };
+  const original = { blocks: [], blockLines: [], lines: 1, coverHash: "h", textHash: "original" };
   f.S.state.topics = { a: original };
   f.update({ topics: { a: original } });
   let release!: () => void;

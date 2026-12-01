@@ -4336,6 +4336,9 @@ test("a topic's stamped line count is the added plus removed lines of the blocks
       "src/lib/util.ts:additions:4:0:2",
       "src/lib/new.ts:file",
     ]);
+    // Each block's own count, by its index in blocks, so the tab weighs a union of topics by them.
+    assert.deepEqual(st.topics?.folder?.blockLines, [2, 4]);
+    assert.deepEqual(st.topics?.file?.blockLines, [2, 3]);
   });
 });
 
@@ -4839,8 +4842,8 @@ test("two tabs settle different topics: both land, stamped with the desk's round
     saveNumber: 1,
     round: 2,
     topics: {
-      a: { blocks: [], lines: 1, coverHash: "HA" },
-      b: { blocks: [], lines: 1, coverHash: "HB" },
+      a: { blocks: [], blockLines: [], lines: 1, coverHash: "HA" },
+      b: { blocks: [], blockLines: [], lines: 1, coverHash: "HB" },
     },
     settledTopics: { a: { hash: "HA", round: 2 } },
   });
@@ -4873,7 +4876,7 @@ test("two tabs settle different topics: both land, stamped with the desk's round
 test("a topic sign-off made on an older diff cannot be saved", async () => {
   const live = state({
     baseDiffHash: "new",
-    topics: { a: { blocks: [], lines: 1, coverHash: "NEW" } },
+    topics: { a: { blocks: [], blockLines: [], lines: 1, coverHash: "NEW" } },
   });
   await mergeReviewerSave(live, {
     base: 0,
@@ -4886,7 +4889,9 @@ test("a topic sign-off made on an older diff cannot be saved", async () => {
 test("a topic reset must identify the desk's current sign-off", async () => {
   const current = { hash: "code", textHash: "new text", round: 2, settlementId: "new-sign-off" };
   const live = state({
-    topics: { a: { blocks: [], lines: 1, coverHash: "code", textHash: "new text" } },
+    topics: {
+      a: { blocks: [], blockLines: [], lines: 1, coverHash: "code", textHash: "new text" },
+    },
     settledTopics: { a: current },
   });
   for (const removedSignOffs of [
