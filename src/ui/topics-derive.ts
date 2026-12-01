@@ -73,7 +73,9 @@ export function nextTodo(stages: GuideStage[], review: TopicsReview, from: strin
   return undefined;
 }
 
-// How far the review is: topics settled out of all of them, earlier rounds' included.
+// How far the review is in topics: settled out of all of them, earlier rounds' included. The
+// Overview, Send and the completion prompt count these; the progress strip weighs topics by their
+// lines instead (progress-derive.ts decisionsProgress).
 export function topicsDone(stages: GuideStage[], review: TopicsReview) {
   const places = topicPlaces(stages);
   return {

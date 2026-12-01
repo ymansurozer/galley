@@ -262,7 +262,11 @@ export type GuideLink = { from: string; to: string; label: string };
 
 // The desk's resolution of one topic's covers against the diff, stamped on attach and kept current
 // on every reload (state.ts stampTopics). `blocks` are the change blocks it claims, `path:stableKey`
-// in diff order; `lines` is their added plus removed lines; `coverHash` hashes the blocks' content in
+// in diff order; `blockLines` each block's added plus removed lines, by index in `blocks`, and `lines`
+// their sum. The tab weighs Decisions mode's progress by blockLines (progress-derive.ts
+// decisionsProgress): settled topics may share blocks, so it counts the union, and the desk's own
+// counts keep it in step with `lines` and coverage, which the tab can't recount from the hunks.
+// `coverHash` hashes the blocks' content in
 // order and no line number, so it holds while lines shift above them and moves when one is edited.
 // `textHash` identifies the authored title and body, including options. `changed` records what
 // invalidated the sign-off until the topic is settled again; legacy true has no reason.
@@ -275,6 +279,7 @@ export type TopicOption = { label: string; note?: string; ships?: boolean; recom
 
 export type TopicStamp = {
   blocks: string[];
+  blockLines: number[];
   lines: number;
   coverHash: string;
   textHash?: string;

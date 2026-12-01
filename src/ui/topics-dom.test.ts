@@ -158,7 +158,10 @@ test("the Overview has no map without one", () => {
 const SETTLED = {
   round: 2,
   topics: Object.fromEntries(
-    ["t1", "t2", "t3", "t4"].map((id) => [id, { blocks: [], lines: 1, coverHash: `H${id}` }]),
+    ["t1", "t2", "t3", "t4"].map((id) => [
+      id,
+      { blocks: [], blockLines: [], lines: 1, coverHash: `H${id}` },
+    ]),
   ),
   settledTopics: {
     t1: { hash: "Ht1", round: 2 },

@@ -117,7 +117,10 @@ const ALL = ["a1", "a2", "b1", "c1", "c2", "c3", "c4"];
 const review = (settled: Record<string, number> = {}, round = 1): TopicsReview => ({
   round,
   topics: Object.fromEntries(
-    ALL.map((id) => [id, { blocks: [], lines: 1, coverHash: `H${id}`, textHash: `T${id}` }]),
+    ALL.map((id) => [
+      id,
+      { blocks: [], blockLines: [], lines: 1, coverHash: `H${id}`, textHash: `T${id}` },
+    ]),
   ),
   settledTopics: Object.fromEntries(
     Object.entries(settled).map(([id, r]) => [

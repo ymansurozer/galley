@@ -863,6 +863,7 @@ function writeTopicStamps(
     const options = optionBlocks(topic.body)[0];
     stamps[topic.id] = {
       blocks: mine.map((u) => u.key),
+      blockLines: mine.map((u) => u.lines),
       lines: mine.reduce((n, u) => n + u.lines, 0),
       coverHash: hash(mine.map((u) => u.hash).join("\n")),
       textHash: topicTextHash(topic),

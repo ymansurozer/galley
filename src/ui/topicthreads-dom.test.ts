@@ -73,6 +73,7 @@ test("the page's parts are the desk's body blocks: list items not lists, one eac
     { id: "t", title: "T", recorded: "R", body: BODY, covers: [], flag: "x" },
     {
       blocks: [],
+      blockLines: [],
       lines: 0,
       coverHash: "h",
       bodyParts: blocks,

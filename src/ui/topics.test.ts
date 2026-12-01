@@ -53,8 +53,8 @@ const state = () =>
     session: "test",
     round: 2,
     topics: {
-      a: { blocks: [], lines: 0, coverHash: "ha", textHash: "text-a" },
-      b: { blocks: [], lines: 0, coverHash: "hb", textHash: "text-b", revision: 3 },
+      a: { blocks: [], blockLines: [], lines: 0, coverHash: "ha", textHash: "text-a" },
+      b: { blocks: [], blockLines: [], lines: 0, coverHash: "hb", textHash: "text-b", revision: 3 },
     },
     settledTopics: { a: { hash: "ha", textHash: "text-a", round: 1 } },
     topicThreads: [],

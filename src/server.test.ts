@@ -554,8 +554,8 @@ test("a Send reports settled and to-do topics and starts the next round; reset c
       ],
     };
     st.topics = {
-      t1: { blocks: [], lines: 1, coverHash: "H1", changed: "text" },
-      t2: { blocks: [], lines: 1, coverHash: "H2" },
+      t1: { blocks: [], blockLines: [], lines: 1, coverHash: "H1", changed: "text" },
+      t2: { blocks: [], blockLines: [], lines: 1, coverHash: "H2" },
     };
     const seen = { token: null, reloadGeneration: 0, baseDiffHash: "base" };
     const poll = async () =>
